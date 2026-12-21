@@ -1,0 +1,404 @@
+<!doctype html>
+<html lang="pt-BR"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>💣 Super Bomberman 5 — online (traga sua ROM)</title>
+<style>
+*{box-sizing:border-box}html,body{margin:0;height:100%;background:#0b0b18;color:#fff;font-family:system-ui,sans-serif;overflow:hidden}
+#app{display:flex;flex-direction:column;height:100dvh}
+#bar{display:flex;gap:6px;align-items:center;padding:6px 8px;background:#14142a;flex-wrap:wrap;z-index:30}
+#bar b{color:#ffd23f;margin-right:4px}
+button{background:#23234a;color:#fff;border:1px solid #44447a;border-radius:10px;padding:8px 12px;font-size:15px;cursor:pointer}
+button:active,button.on{background:#ffd23f;color:#111;font-weight:700}
+#stage{flex:1;position:relative;display:grid;place-items:center;background:radial-gradient(ellipse at 50% 120%,#3a1c5c,#0b0b18 70%);overflow:hidden}
+#gameWrap{position:relative;width:min(100%,calc((100dvh - 52px)*4/3));aspect-ratio:4/3;max-height:100%}
+#game{width:100%;height:100%}
+#game canvas{width:100%!important;height:100%!important}
+#crt{position:absolute;inset:0;pointer-events:none;display:none;background:repeating-linear-gradient(0deg,rgba(0,0,0,.25) 0 2px,transparent 2px 4px);z-index:5}
+.screen{position:absolute;inset:0;display:grid;place-items:center;background:rgba(8,8,20,.92);z-index:20;text-align:center;padding:16px;overflow:auto}
+.card{max-width:560px;width:100%}
+h1{color:#ffd23f;margin:.2em 0}.big{font-size:20px;padding:16px 22px;width:100%;margin:8px 0;border-radius:14px}
+input,select{font-size:18px;padding:10px;border-radius:10px;border:2px solid #44447a;background:#16162b;color:#fff;text-align:center}
+#roomCode{font-size:44px;letter-spacing:6px;color:#ffd23f;font-weight:800}
+.row{margin:10px 0}.small{font-size:13px;color:#bbb}
+#roster{text-align:left;margin:10px auto;max-width:340px;line-height:1.7}
+#touch{position:absolute;inset:auto 0 0 0;display:none;justify-content:space-between;padding:0 10px 14px;z-index:15;pointer-events:none}
+#touch .cluster{display:grid;gap:6px;pointer-events:auto}
+#dpad{grid-template-columns:repeat(3,54px);grid-template-rows:repeat(3,54px)}
+#abxy{grid-template-columns:repeat(3,58px);grid-template-rows:repeat(3,58px)}
+.tbtn{border-radius:50%;background:rgba(35,35,74,.75);border:2px solid rgba(255,255,255,.4);color:#fff;font-size:17px;font-weight:700;touch-action:none;user-select:none;-webkit-user-select:none}
+.tbtn.down{background:#ffd23f;color:#111}
+#toast{position:absolute;top:60px;left:50%;transform:translateX(-50%);background:rgba(0,0,0,.85);padding:10px 18px;border-radius:12px;z-index:40;display:none;font-size:16px}
+#panel{position:absolute;top:52px;right:8px;width:min(92vw,360px);max-height:calc(100dvh - 64px);overflow:auto;background:#14142af2;border:1px solid #44447a;border-radius:14px;padding:14px;z-index:35;display:none}
+#panel h3{color:#ffd23f;margin:12px 0 6px}#panel .row{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.maprow{display:flex;justify-content:space-between;align-items:center;margin:4px 0;font-size:14px}
+@media (max-width:700px){#bar b{display:none}button{padding:7px 9px;font-size:14px}}
+</style></head><body>
+<div id="app">
+ <div id="bar"><b>💣 Bomberman 5</b>
+  <button id="btnPause">⏸️</button><button id="btnSound">🔊</button>
+  <button id="btnSave">💾 Salvar</button><button id="btnLoad">📂 Carregar</button>
+  <button id="btnSync" style="display:none">🔄 Sincronizar</button>
+  <button id="btnTouch">👆 Toque</button><button id="btnDub">🎙️ Dublagem</button>
+  <button id="btnSettings">⚙️ Ajustes</button><button id="btnFull">⛶ Tela cheia</button>
+ </div>
+ <div id="stage">
+  <div id="gameWrap"><div id="game"></div><div id="crt"></div></div>
+  <div id="touch">
+    <div class="cluster" id="dpad">
+      <span></span><button class="tbtn" data-id="4">▲</button><span></span>
+      <button class="tbtn" data-id="6">◀</button><span></span><button class="tbtn" data-id="7">▶</button>
+      <span></span><button class="tbtn" data-id="5">▼</button><span></span>
+    </div>
+    <div class="cluster" id="abxy">
+      <span></span><button class="tbtn" data-id="9">X</button><span></span>
+      <button class="tbtn" data-id="1">Y</button><span></span><button class="tbtn" data-id="8">A</button>
+      <button class="tbtn" data-id="2" style="font-size:11px">SELECT</button><button class="tbtn" data-id="0">B</button><button class="tbtn" data-id="3" style="font-size:11px">START</button>
+    </div>
+  </div>
+  <div id="toast"></div>
+
+  <div class="screen" id="menuScreen"><div class="card">
+    <div style="font-size:70px">💣</div><h1>Super Bomberman 5</h1>
+    <p class="small">🌐 Site público <b>sem ROM</b>: cada jogador carrega a <b>própria ROM</b> do aparelho.<br>O arquivo fica só no seu navegador — nunca é enviado pra lugar nenhum.</p>
+    <div class="row"><label class="big" style="display:block;background:#23234a;border:2px dashed #ffd23f;cursor:pointer">
+      📂 <span id="romLabel">Escolher minha ROM (.smc, .sfc ou .zip)</span>
+      <input type="file" id="romFile" accept=".smc,.sfc,.zip" style="display:none"></label></div>
+    <p class="small" id="romStatus">⚠️ Escolha a ROM primeiro pra poder jogar.</p>
+    <button class="big" id="btnOffline">🎮 MODO OFFLINE<br><span class="small">até 4 controles no mesmo aparelho</span></button>
+    <button class="big" id="btnOnline">🌐 MODO ONLINE<br><span class="small">batalha até 5 jogadores, sala privada com código</span></button>
+    <p class="small">Celular, iPhone, PC e Android TV — controle físico, teclado ou toque.</p>
+  </div></div>
+
+  <div class="screen" id="onlineScreen" style="display:none"><div class="card">
+    <h1>🌐 Batalha online</h1>
+    <div class="row">Seu nome: <input id="myName" maxlength="20" placeholder="Seu nome" style="width:200px"></div>
+    <button class="big" id="btnCreate">🏠 CRIAR SALA PRIVADA</button>
+    <div class="row">— ou entre com o código que te passaram —</div>
+    <div class="row"><input id="joinCode" maxlength="6" placeholder="CÓDIGO" style="width:180px;text-transform:uppercase;letter-spacing:4px">
+    <button id="btnJoin" style="font-size:18px;padding:10px 18px">🔑 Entrar</button></div>
+    <div id="roomInfo" style="display:none">
+      <div class="row">Código da sala (passa só pra quem vai jogar):</div>
+      <div id="roomCode">------</div>
+      <div id="roster"></div>
+      <p class="small">Até <b>5 jogadores</b> na batalha; quem chegar depois assiste na fila e assume quando alguém sair.<br>
+      No jogo, o dono escolhe o modo batalha com o número de jogadores da sala.<br>⚠️ Todo mundo precisa carregar a <b>mesma ROM</b> no próprio aparelho. O dono da sala deixa a página aberta.</p>
+      <button class="big" id="btnPlayOnline">▶️ ENTRAR NO JOGO</button>
+      <button id="btnLeave">🚪 Sair da sala</button>
+    </div>
+    <p id="netMsg" class="small"></p>
+    <button id="btnBackMenu">⬅️ Voltar</button>
+  </div></div>
+
+  <div id="panel">
+    <h3>🎨 Gráfico (4K leve)</h3><div class="row" id="filters">
+      <button data-f="hd">✨ HD cores vivas</button><button data-f="sharp">🔲 Nítido</button>
+      <button data-f="crt">📺 CRT</button><button data-f="none">Sem filtro</button></div>
+    <h3>📺 Proporção da tela do jogo</h3><div class="row" id="aspects">
+      <button data-a="4:3">Original 4:3</button><button data-a="16:9">16:9</button>
+      <button data-a="stretch">Esticar tudo</button><button data-a="full">Tela cheia (zoom)</button></div>
+    <h3>🎙️ Dublagem (locução pt-BR)</h3><div class="row">
+      <button id="dubToggle">Ligada</button>
+      <button data-say="Preparar... lutem!">▶️ Lutem!</button>
+      <button data-say="Vitória! Você é o campeão da batalha!">🏆 Vitória</button>
+      <button data-say="Ah não! Você foi atingido!">💥 Derrota</button>
+      <button data-say="Três... dois... um... vai!">⏱️ Contagem</button></div>
+    <p class="small">A dublagem é um anunciador em português por cima do jogo. Os textos e menus continuam os originais do cartucho.</p>
+    <h3>🎮 Mapeamento manual do controle</h3>
+    <div class="row">Jogador: <select id="mapPlayer"><option value="0">1</option><option value="1">2</option><option value="2">3</option><option value="3">4</option><option value="4">5</option></select>
+    <button id="mapReset">Voltar ao automático</button></div>
+    <div id="mapList"></div>
+    <p class="small">Toque em "Mapear" e aperte o botão (ou mova o analógico) no controle. Teclado do Jogador 1: setas + Z/X/A/S + Enter. Jogador 2: WASD + F/G/R/T + Espaço.</p>
+    <h3>🔎 Diagnóstico</h3><div class="small" id="diag">Nenhum controle detectado ainda.</div>
+  </div>
+ </div>
+</div>
+<script>
+const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
+const store={get(k,d){try{const v=localStorage.getItem('bm5_'+k);return v?JSON.parse(v):d}catch(e){return d}},set(k,v){try{localStorage.setItem('bm5_'+k,JSON.stringify(v))}catch(e){}}};
+let toastT;function toast(m){const t=$('#toast');t.textContent=m;t.style.display='block';clearTimeout(toastT);toastT=setTimeout(()=>t.style.display='none',2800)}
+/* IDs SNES no EmulatorJS: B0 Y1 Select2 Start3 Cima4 Baixo5 Esq6 Dir7 A8 X9 L10 R11 */
+const ACTIONS=[['up','⬆️ Cima',4],['down','⬇️ Baixo',5],['left','⬅️ Esquerda',6],['right','➡️ Direita',7],
+ ['a','🅰️ A (bomba)',8],['b','🅱️ B',0],['x','❌ X',9],['y','🟡 Y',1],['start','▶️ START',3],['select','SELECT',2],['l','L',10],['r','R',11]];
+const ID2ACTION={};ACTIONS.forEach(([k,,id])=>ID2ACTION[id]=k);
+let mode=null,booted=false,paused=false,muted=false;
+const net={peer:null,conn:null,conns:{},myId:null,myPlayer:-1,members:[],code:null,isHost:false};
+const localState=[0,1,2,3,4].map(()=>({})); // player -> id -> bool (o que ESTE aparelho manda)
+const sentState=[0,1,2,3,4].map(()=>({}));
+function gm(){const e=window.EJS_emulator;return e&&e.gameManager}
+function applyInput(player,id,down){const g=gm();if(g&&g.simulateInput)g.simulateInput(player,id,down?1:0)}
+function setLocal(player,id,down){
+  if(player<0||player>4)return;
+  if(localState[player][id]===down)return;localState[player][id]=down;
+  if(mode==='online'){
+    if(player!==net.myPlayer)return; // online: só mando o meu boneco
+    applyInput(player,id,down);
+    sendNet({t:'input',player,id,down});
+  }else applyInput(player,id,down);
+}
+/* ---------- emulador ---------- */
+window.EJS_player='#game';window.EJS_core='snes';
+window.EJS_gameName='Super Bomberman 5';window.EJS_pathtodata='https://cdn.emulatorjs.org/stable/data/';
+window.EJS_startOnLoaded=true;window.EJS_threads=false;window.EJS_multitap=true;window.EJS_language='pt-BR';
+window.EJS_backgroundColor='#000000';window.EJS_volume=0.8;
+window.EJS_defaultOptions={'shader':'disabled'};
+const kb=(up,down,left,right,a,b,x,y,start,select)=>({[up]:4,[down]:5,[left]:6,[right]:7,[a]:8,[b]:0,[x]:9,[y]:1,[start]:3,[select]:2});
+window.EJS_defaultControls={
+ 0:{0:{value:'x'},1:{value:'z'},2:{value:'shift'},3:{value:'enter'},4:{value:'up arrow'},5:{value:'down arrow'},6:{value:'left arrow'},7:{value:'right arrow'},8:{value:'s'},9:{value:'a'},10:{value:'q'},11:{value:'w'}},
+ 1:{0:{value:'g'},1:{value:'f'},2:{value:'v'},3:{value:'space'},4:{value:'w'},5:{value:'s'},6:{value:'a'},7:{value:'d'},8:{value:'h'},9:{value:'t'},10:{value:'r'},11:{value:'y'}},
+ 2:{},3:{},4:{}};
+window.EJS_Buttons={playPause:false,restart:false,mute:false,settings:false,fullscreen:false,saveState:false,loadState:false,screenRecord:false,gamepad:false,cheat:false,volume:false,saveSavFiles:false,loadSavFiles:false,quickSave:false,quickLoad:false,screenshot:false,cacheManager:false,exitEmulation:false};
+window.EJS_onGameStart=()=>{booted=true;toast('👆 Se a tela ficar preta, toque nela pra começar!');announce('Preparar... lutem!')};
+let romUrl=null,romName='';
+function requireRom(){if(romUrl)return true;toast('📂 Escolha sua ROM primeiro!');$('#menuScreen').style.display='grid';$('#onlineScreen').style.display='none';return false}
+$('#romFile').addEventListener('change',e=>{const f=e.target.files[0];if(!f)return;
+  if(romUrl)URL.revokeObjectURL(romUrl);
+  romUrl=URL.createObjectURL(f);romName=f.name;
+  $('#romLabel').textContent='✅ '+f.name;
+  $('#romStatus').innerHTML='ROM pronta! 🎉 Ela fica só no seu aparelho. Agora escolha o modo:';
+  toast('ROM carregada: '+f.name)});
+function startGame(){if(booted||!requireRom())return;window.EJS_gameUrl=romUrl;
+  const s=document.createElement('script');s.src='https://cdn.emulatorjs.org/stable/data/loader.js';document.body.appendChild(s)}
+/* ---------- menu / modos ---------- */
+$('#btnOffline').onclick=()=>{if(!requireRom())return;mode='offline';$('#menuScreen').style.display='none';startGame();maybeTouch()};
+$('#btnOnline').onclick=()=>{mode='online';$('#menuScreen').style.display='none';$('#onlineScreen').style.display='grid'};
+$('#btnBackMenu').onclick=()=>{$('#onlineScreen').style.display='none';$('#menuScreen').style.display='grid';mode=null};
+$('#btnPlayOnline').onclick=()=>{if(!requireRom())return;$('#onlineScreen').style.display='none';$('#btnSync').style.display='';startGame();maybeTouch()};
+/* ---------- rede / sala: WebRTC direto entre navegadores (PeerJS) ----------
+   GitHub Pages é estático (sem servidor): a sala é criada no navegador do dono
+   e os outros conectam direto nele pelo código. O código vira o endereço da sala. */
+function loadPeer(cb){
+  if(window.Peer)return cb();
+  const sc=document.createElement('script');
+  sc.src='https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js';
+  sc.onload=cb;sc.onerror=()=>{$('#netMsg').textContent='😕 Não carregou a conexão online. Confira sua internet.'};
+  document.head.appendChild(sc);
+}
+function myName(){return ($('#myName').value||'').trim()||'Jogador'}
+function genCode(){const c='ABCDEFGHJKMNPQRSTUVWXYZ23456789';let s='';
+  for(let i=0;i<6;i++)s+=c[Math.floor(Math.random()*c.length)];return s}
+function sendNet(m){
+  if(net.isHost){Object.values(net.conns).forEach(c=>{try{c.send(m)}catch(e){}})}
+  else if(net.conn&&net.conn.open){try{net.conn.send(m)}catch(e){}}
+}
+function broadcastRoster(){sendNet({t:'roster',members:net.members});renderRoster()}
+function assignPlayers(){
+  const used=new Set(net.members.filter(m=>m.player>=0).map(m=>m.player));
+  net.members.forEach(m=>{if(m.player<0){for(let p=1;p<=4;p++)if(!used.has(p)){m.player=p;used.add(p);break}}});
+}
+$('#btnCreate').onclick=()=>loadPeer(()=>{
+  const code=genCode();$('#netMsg').textContent='Criando sala…';
+  net.peer=new Peer('bm5jose-'+code);
+  net.peer.on('open',()=>{net.isHost=true;net.myId='host';net.code=code;net.myPlayer=0;
+    net.members=[{id:'host',name:myName(),player:0}];
+    $('#roomCode').textContent=code;$('#roomInfo').style.display='block';
+    $('#netMsg').textContent='Sala criada! Passa o código só pra quem vai jogar 🔐 (deixa esta aba aberta)';
+    renderRoster();toast('Você é 🎮 Jogador 1');});
+  net.peer.on('connection',conn=>{
+    conn.on('data',m=>hostData(conn,m));
+    conn.on('close',()=>{const gone=net.members.find(m=>m.id===conn.peer);
+      delete net.conns[conn.peer];
+      net.members=net.members.filter(m=>m.id!==conn.peer);
+      assignPlayers();broadcastRoster();
+      if(gone){toast('👋 '+gone.name+' saiu da sala');sendNet({t:'left',name:gone.name})}});
+  });
+  net.peer.on('error',e=>{$('#netMsg').textContent='😕 Erro ao criar a sala ('+e.type+'). Tenta de novo.'});
+});
+function hostData(conn,m){
+  if(m.t==='join'){
+    net.conns[conn.peer]=conn;
+    const member={id:conn.peer,name:(m.name||'Jogador').slice(0,20),player:-1};
+    net.members.push(member);assignPlayers();
+    conn.send({t:'joined',myId:conn.peer,code:net.code,members:net.members});
+    broadcastRoster();toast('👋 '+member.name+' entrou na sala');
+    sendNet({t:'entered',name:member.name});
+  }
+  else if(m.t==='input'){applyInput(m.player,m.id,m.down);
+    Object.entries(net.conns).forEach(([id,c])=>{if(id!==conn.peer)try{c.send(m)}catch(e){}})}
+  else if(m.t==='announce'){announce(m.phrase,true);
+    Object.entries(net.conns).forEach(([id,c])=>{if(id!==conn.peer)try{c.send(m)}catch(e){}})}
+  else if(m.t==='wantState')sendState(conn.peer);
+}
+$('#btnJoin').onclick=()=>{const code=$('#joinCode').value.toUpperCase().trim();
+  if(code.length!==6)return toast('🔑 Digite o código de 6 caracteres');
+  loadPeer(()=>{
+    $('#netMsg').textContent='Procurando a sala '+code+'…';
+    net.peer=new Peer();
+    let joined=false;
+    net.peer.on('open',()=>{
+      net.conn=net.peer.connect('bm5jose-'+code,{reliable:true});
+      net.conn.on('open',()=>net.conn.send({t:'join',name:myName()}));
+      net.conn.on('data',m=>{joined=true;netMsg(m)});
+      net.conn.on('close',()=>toast('🔌 A sala fechou ou o dono saiu'));
+      setTimeout(()=>{if(!joined)$('#netMsg').textContent=
+        '🔑 Não achei essa sala. Confira o código e se o dono está com a página aberta.'},12000);
+    });
+    net.peer.on('error',e=>{if(!joined)$('#netMsg').textContent=
+      '🔑 Não achei essa sala ('+e.type+'). Confira o código com quem criou.'});
+  })};
+$('#btnLeave').onclick=()=>{if(net.peer)net.peer.destroy();
+  net.peer=null;net.conn=null;net.conns={};net.myPlayer=-1;net.members=[];net.isHost=false;
+  $('#roomInfo').style.display='none';$('#netMsg').textContent='Você saiu da sala.'};
+function roleLabel(p){return p>=0?'🎮 Jogador '+(p+1):'👀 Fila (espectador)'}
+function renderRoster(){$('#roster').innerHTML=net.members.map(m=>
+  '<div>'+roleLabel(m.player)+' — <b>'+m.name.replace(/</g,'&lt;')+'</b>'+(m.id===net.myId?' (você)':'')+'</div>').join('');
+  const me=net.members.find(m=>m.id===net.myId);if(me)net.myPlayer=me.player;}
+function netMsg(m){
+  if(m.t==='joined'){net.myId=m.myId;net.code=m.code;net.members=m.members;net.isHost=false;
+    $('#roomCode').textContent=m.code;$('#roomInfo').style.display='block';
+    $('#netMsg').textContent='Você entrou na sala! 🎉';renderRoster();
+    toast('Você é '+roleLabel(net.myPlayer));}
+  else if(m.t==='roster'){const before=net.myPlayer;net.members=m.members;renderRoster();
+    if(before<0&&net.myPlayer>=0)toast('🎉 Sua vez! Você assumiu como Jogador '+(net.myPlayer+1));}
+  else if(m.t==='entered')toast('👋 '+m.name+' entrou na sala');
+  else if(m.t==='left')toast('👋 '+m.name+' saiu da sala');
+  else if(m.t==='input')applyInput(m.player,m.id,m.down);
+  else if(m.t==='state'){loadStateB64(m.data)}
+  else if(m.t==='announce')announce(m.phrase,true);
+}
+function stateToB64(){const g=gm();if(!g||!g.getState)return null;
+  const st=g.getState();let bin='';const bytes=new Uint8Array(st);
+  for(let i=0;i<bytes.length;i+=8192)bin+=String.fromCharCode.apply(null,bytes.subarray(i,i+8192));
+  return btoa(bin)}
+function loadStateB64(b64){const g=gm();if(!g||!g.loadState||!b64)return;
+  try{const bin=atob(b64);const bytes=new Uint8Array(bin.length);
+    for(let i=0;i<bin.length;i++)bytes[i]=bin.charCodeAt(i);
+    g.loadState(bytes);toast('🔄 Sincronizado com a sala!')}catch(e){}}
+function sendState(to){const d=stateToB64();if(!d)return;
+  if(to&&net.conns[to]){try{net.conns[to].send({t:'state',data:d})}catch(e){}}
+  else sendNet({t:'state',data:d})}
+$('#btnSync').onclick=()=>{if(net.isHost){sendState();toast('🔄 Estado enviado pra sala')}
+  else{sendNet({t:'wantState'});toast('🔄 Pedindo sincronização ao dono da sala…')}};
+/* ---------- dublagem / locução pt-BR ---------- */
+let dubOn=store.get('dub',true);
+function paintDub(){$('#dubToggle').textContent=dubOn?'Ligada 🔊':'Desligada 🔇';$('#btnDub').classList.toggle('on',dubOn)}
+function announce(phrase,fromNet){
+  if(!dubOn||!window.speechSynthesis)return;
+  try{const u=new SpeechSynthesisUtterance(phrase);u.lang='pt-BR';u.rate=1.02;u.pitch=0.9;
+    const v=speechSynthesis.getVoices().find(v=>/pt[-_]BR/i.test(v.lang));
+    if(v)u.voice=v;speechSynthesis.cancel();speechSynthesis.speak(u);}catch(e){}
+  if(!fromNet&&mode==='online')sendNet({t:'announce',phrase});
+}
+$('#dubToggle').onclick=()=>{dubOn=!dubOn;store.set('dub',dubOn);paintDub();if(dubOn)announce('Dublagem ligada!')};
+$('#btnDub').onclick=()=>{dubOn=!dubOn;store.set('dub',dubOn);paintDub();toast(dubOn?'🎙️ Dublagem ligada':'🔇 Dublagem desligada');if(dubOn)announce('Dublagem ligada!')};
+$$('[data-say]').forEach(b=>b.onclick=()=>announce(b.dataset.say));
+paintDub();
+/* ---------- gráfico / proporção ---------- */
+function applyFilter(f){store.set('filter',f);
+  $$('#filters button').forEach(b=>b.classList.toggle('on',b.dataset.f===f));
+  const c=$('#game canvas');$('#crt').style.display=f==='crt'?'block':'none';
+  if(!c)return;
+  c.style.imageRendering=f==='sharp'?'pixelated':'auto';
+  c.style.filter=f==='hd'?'saturate(1.35) contrast(1.12) brightness(1.05)':
+                 f==='crt'?'saturate(1.15) contrast(1.08)':'none';}
+function applyAspect(a){store.set('aspect',a);
+  $$('#aspects button').forEach(b=>b.classList.toggle('on',b.dataset.a===a));
+  const wrap=$('#gameWrap'),stage=$('#stage');
+  const W=stage.clientWidth,H=stage.clientHeight,base=Math.min(W,H*4/3);
+  wrap.style.width=base+'px';wrap.style.height=(base*3/4)+'px';wrap.style.aspectRatio='auto';
+  let sx=1,sy=1;
+  if(a==='16:9')sx=Math.min(W,base*4/3)/base;
+  else if(a==='stretch'){sx=W/base;sy=H/(base*3/4)}
+  else if(a==='full'){const s=Math.max(W/base,H/(base*3/4));sx=s;sy=s}
+  wrap.style.transform='scale('+sx+','+sy+')';}
+$$('#filters button').forEach(b=>b.onclick=()=>applyFilter(b.dataset.f));
+$$('#aspects button').forEach(b=>b.onclick=()=>applyAspect(b.dataset.a));
+addEventListener('resize',()=>applyAspect(store.get('aspect','4:3')));
+setInterval(()=>{if(booted&&!$('#game canvas')?.dataset.styled){const c=$('#game canvas');
+  if(c){c.dataset.styled=1;applyFilter(store.get('filter','hd'));applyAspect(store.get('aspect','4:3'))}}},600);
+applyAspect(store.get('aspect','4:3'));
+/* ---------- controles: teclado (P1/P2 locais) ---------- */
+const KEYMAPS=[
+ {ArrowUp:4,ArrowDown:5,ArrowLeft:6,ArrowRight:7,KeyS:8,KeyX:0,KeyA:9,KeyZ:1,Enter:3,ShiftRight:2,KeyQ:10,KeyW:11},
+ {KeyW:4,KeyS:5,KeyA:6,KeyD:7,KeyH:8,KeyG:0,KeyT:9,KeyF:1,Space:3,KeyV:2,KeyR:10,KeyY:11}];
+addEventListener('keydown',e=>{if(captureKey(e))return;
+  if(e.target.tagName==='INPUT'||e.target.tagName==='SELECT')return;
+  KEYMAPS.forEach((m,p)=>{const id=m[e.code];if(id!==undefined){
+    if(mode==='online'&&p>0)return; // online: teclado é só do meu boneco
+    setLocal(mode==='online'?net.myPlayer:p,id,true);e.preventDefault()}})});
+addEventListener('keyup',e=>{KEYMAPS.forEach((m,p)=>{const id=m[e.code];if(id!==undefined)
+  setLocal(mode==='online'?net.myPlayer:p,id,false)})});
+/* ---------- controles físicos: automático + manual (botão e analógico) ---------- */
+let mappings=store.get('mappings',{}); // {player:{action:{t:'btn'|'axis',i,sign}}}
+const AUTO_BTN={a:[0],b:[1],x:[2],y:[3],l:[4],r:[5],select:[8],start:[9],up:[12],down:[13],left:[14],right:[15]};
+let capturing=null; // {player,action}
+function specLabel(s){if(!s)return 'automático';return s.t==='btn'?'botão '+s.i:'analógico '+(s.i+1)+(s.sign<0?' ◀/▲':' ▶/▼')}
+function renderMap(){const p=+$('#mapPlayer').value;
+  $('#mapList').innerHTML=ACTIONS.map(([k,label])=>
+   '<div class="maprow"><span>'+label+'</span><span class="small">'+specLabel((mappings[p]||{})[k])+
+   '</span><button data-map="'+k+'">Mapear</button></div>').join('');
+  $$('#mapList [data-map]').forEach(b=>b.onclick=()=>{capturing={player:p,action:b.dataset.map};
+    b.textContent='aperte/mova…';toast('Aperte um botão ou mova o analógico 🎮')});}
+$('#mapPlayer').onchange=renderMap;
+$('#mapReset').onclick=()=>{delete mappings[+$('#mapPlayer').value];store.set('mappings',mappings);renderMap();toast('Mapeamento automático de volta')};
+renderMap();
+function captureKey(e){if(!capturing)return false;
+  // tecla também pode ser mapeada (guarda o código)
+  mappings[capturing.player]=mappings[capturing.player]||{};
+  mappings[capturing.player][capturing.action]={t:'key',code:e.code};
+  store.set('mappings',mappings);capturing=null;renderMap();toast('Mapeado! ✅');e.preventDefault();return true}
+const padPrev={};
+function pollPads(){
+  const pads=navigator.getGamepads?[...navigator.getGamepads()].filter(Boolean):[];
+  if(pads.length)$('#diag').textContent=pads.map((p,i)=>'Controle '+(i+1)+': '+p.id.slice(0,42)).join(' • ');
+  pads.forEach((pad,idx)=>{
+    // offline: controle i = jogador i (até 4). online: 1º controle = meu boneco.
+    const player=mode==='online'?net.myPlayer:idx;
+    if(player<0||player>4)return;
+    if(mode==='offline'&&idx>3)return;
+    const prev=padPrev[idx]||(padPrev[idx]={btns:[],axes:[]});
+    // captura de mapeamento manual
+    if(capturing){
+      pad.buttons.forEach((b,i)=>{if(b.pressed&&!prev.btns[i])finishCapture({t:'btn',i})});
+      pad.axes.forEach((v,i)=>{if(Math.abs(v)>0.6&&Math.abs(prev.axes[i]||0)<=0.6)
+        finishCapture({t:'axis',i,sign:v<0?-1:1})});
+    }
+    ACTIONS.forEach(([action,,id])=>{
+      const spec=(mappings[player]||{})[action];let down=false;
+      if(spec){if(spec.t==='btn')down=!!(pad.buttons[spec.i]&&pad.buttons[spec.i].pressed);
+        else if(spec.t==='axis'){const v=pad.axes[spec.i]||0;down=spec.sign<0?v<-0.45:v>0.45}}
+      else{down=(AUTO_BTN[action]||[]).some(i=>pad.buttons[i]&&pad.buttons[i].pressed);
+        const ax=pad.axes[0]||0,ay=pad.axes[1]||0,ax2=pad.axes[2]||0,ay2=pad.axes[3]||0;
+        if(action==='left')down=down||ax<-0.45||ax2<-0.45;
+        if(action==='right')down=down||ax>0.45||ax2>0.45;
+        if(action==='up')down=down||ay<-0.45||ay2<-0.45;
+        if(action==='down')down=down||ay>0.45||ay2>0.45;}
+      if(prev[action]!==down){prev[action]=down;setLocal(player,id,down)}
+    });
+    prev.btns=pad.buttons.map(b=>b.pressed);prev.axes=[...pad.axes];
+  });
+  requestAnimationFrame(pollPads);
+}
+function finishCapture(spec){if(!capturing)return;
+  mappings[capturing.player]=mappings[capturing.player]||{};
+  mappings[capturing.player][capturing.action]=spec;
+  store.set('mappings',mappings);capturing=null;renderMap();toast('Mapeado! ✅')}
+requestAnimationFrame(pollPads);
+addEventListener('gamepadconnected',e=>toast('🎮 Controle conectado: '+e.gamepad.id.slice(0,30)));
+/* ---------- toque ---------- */
+let touchOn=store.get('touch',null);
+function maybeTouch(){if(touchOn===null)touchOn=('ontouchstart'in window);
+  $('#touch').style.display=touchOn?'flex':'none';$('#btnTouch').classList.toggle('on',touchOn)}
+$('#btnTouch').onclick=()=>{touchOn=!touchOn;store.set('touch',touchOn);maybeTouch()};
+$$('.tbtn').forEach(b=>{const id=+b.dataset.id;
+  const dn=e=>{e.preventDefault();b.classList.add('down');
+    setLocal(mode==='online'?net.myPlayer:0,id,true)};
+  const up=e=>{e.preventDefault();b.classList.remove('down');
+    setLocal(mode==='online'?net.myPlayer:0,id,false)};
+  b.addEventListener('pointerdown',dn);b.addEventListener('pointerup',up);
+  b.addEventListener('pointercancel',up);b.addEventListener('pointerleave',up);});
+maybeTouch();
+/* ---------- barra ---------- */
+$('#btnSettings').onclick=()=>{const p=$('#panel');p.style.display=p.style.display==='block'?'none':'block'};
+$('#btnPause').onclick=()=>{const e=window.EJS_emulator;if(!e)return;paused=!paused;
+  paused?e.pause&&e.pause():e.play&&e.play();$('#btnPause').textContent=paused?'▶️':'⏸️'};
+$('#btnSound').onclick=()=>{muted=!muted;const e=window.EJS_emulator;
+  if(e&&e.setVolume)e.setVolume(muted?0:0.8);$('#btnSound').textContent=muted?'🔇':'🔊'};
+$('#btnSave').onclick=()=>{const d=stateToB64();if(d){store.set('save',d);toast('💾 Estado salvo!')}};
+$('#btnLoad').onclick=()=>{const d=store.get('save',null);if(d)loadStateB64(d);else toast('Nenhum estado salvo ainda')};
+$('#btnFull').onclick=()=>{const el=document.documentElement;
+  document.fullscreenElement?document.exitFullscreen():el.requestFullscreen&&el.requestFullscreen()};
+/* atalho de teste/direto: ?mode=offline abre direto no jogo */
+const q=new URLSearchParams(location.search);
+if(q.get('mode')==='offline')$('#btnOffline').click();
+window.__bm5={setLocal,net,announce,applyAspect,applyFilter,get booted(){return booted}};
+</script></body></html>
