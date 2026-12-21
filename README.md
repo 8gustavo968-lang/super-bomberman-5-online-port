@@ -1,81 +1,109 @@
 # 💣 Super Bomberman 5 Online Port
 
-Site completo pra jogar **Super Bomberman 5** (SNES) no navegador — offline ou online (até 5 jogadores).
+Site pra jogar **Super Bomberman 5** (SNES) no navegador — offline ou online
+(até 5 jogadores + fila de espectadores), com sala privada por código.
+
+**Sem ROM no repositório:** cada jogador carrega a própria ROM do aparelho
+(o arquivo fica só no navegador, nunca sobe pra lugar nenhum).
 
 Feito com EmulatorJS (snes9x) + servidor Node puro (sem dependências).
 
 ---
 
-## 🚀 Como rodar
+## 🌐 Online pelo Render grátis (recomendado)
 
-### Opção 1 — No seu PC (recomendado pra multiplayer)
+O site fica no **GitHub Pages** e o servidor das salas roda no **Render**
+(plano Free). São dois passos únicos:
 
-1. Instale o [Node.js LTS](https://nodejs.org/)
-2. Baixe ou clone este repositório
-3. Abra a pasta e rode:
+### 1. Subir o servidor no Render
 
-```bash
-# Windows: clique duas vezes em LIGAR-NO-PC.bat
-# ou no terminal:
-SITE_CODE=BOMBER5 PORT=8080 node server.js
-```
+1. Crie conta grátis em [render.com](https://render.com) (pode entrar com o GitHub)
+2. Clique em **New → Blueprint**
+3. Conecte este repositório (`super-bomberman-5-online-port`) e clique em **Apply**
+   — o arquivo `render.yaml` já configura tudo: web service **Free**,
+   start `node server.js`, health check em `/healthz`
+4. Espere o deploy ficar **Live** e copie o endereço do serviço,
+   algo como `https://super-bomberman-5-salas.onrender.com`
 
-4. Abra o endereço que aparecer (ex: `http://SEU-IP:8080`)
-5. Digite o código de entrada (`BOMBER5` por padrão)
+> Sem Blueprint também dá: **New → Web Service** → conecte o repo →
+> plano **Free** → Build Command vazio → Start Command `node server.js`.
+> Não precisa definir `PORT` (o Render manda sozinho) nem `SITE_CODE`.
 
-### Opção 2 — GitHub Pages (só offline)
+### 2. Ligar o site ao servidor
 
-O site funciona em modo offline direto no GitHub Pages.  
-Multiplayer online **não funciona** no Pages (precisa do servidor Node).
+Abra o site do GitHub Pages, entre em **🌐 MODO ONLINE** e cole o endereço
+do Render no campo **“Servidor da sala”**. Ele fica salvo no aparelho.
 
-### Opção 3 — Deploy grátis com multiplayer (Render / Railway / Fly.io)
+Jeitos de já deixar pronto pra galera:
 
-1. Crie conta em [render.com](https://render.com) (grátis)
-2. New → Web Service → conecte este repositório
-3. Build: deixe vazio  
-   Start Command: `node server.js`
-4. Environment Variables:
-   - `SITE_CODE` = o código que você quiser (ex: `BOMBER5`)
-   - `PORT` = `10000` (ou o que o serviço indicar)
-5. Deploy → pegue o link e compartilhe + o código
+- Mandar o link do site com o servidor embutido:
+  `https://8gustavo968-lang.github.io/super-bomberman-5-online-port/?server=https://super-bomberman-5-salas.onrender.com`
+- Ou colar o endereço na constante `DEFAULT_SERVER` no começo do script do
+  `index.html` e dar push.
+
+### ⚠️ Plano grátis dorme
+
+No Free, o servidor **dorme depois de 15 minutos sem ninguém usando** e leva
+**cerca de 1 minuto pra acordar** na primeira conexão. O site já mostra
+“Acordando o servidor…” e tenta de novo sozinho — é só esperar. Enquanto a
+galera tá jogando, ele fica acordado. São 750 horas grátis por mês.
+
+Abrir o endereço do servidor no navegador mostra a página de status e também
+acorda ele.
 
 ---
 
 ## 🎮 Como jogar
 
-1. Abra o site e digite o **código do site**
+1. Abra o site e escolha **sua ROM** (.smc, .sfc ou .zip)
 2. Escolha:
    - **🎮 Modo Offline** → até 4 controles no mesmo aparelho
-   - **🌐 Modo Online** → cria sala privada e passa o código de 6 letras
-3. Controles físicos (Bluetooth/USB) funcionam automático
-4. Teclado:
-   - Jogador 1: Setas + Z/X/A/S + Enter
-   - Jogador 2: WASD + F/G/R/T + Espaço
-5. No celular tem botões na tela (botão 👆 Toque)
+   - **🌐 Modo Online** → **🏠 Criar sala** (gera código de 6 caracteres) ou
+     **🔑 Entrar** com o código que te passaram. Até 5 jogam; do 6º em
+     diante fica na fila assistindo e assume quando alguém sair
+3. No jogo, o dono escolhe o modo batalha com o número de jogadores da sala.
+   Todo mundo precisa carregar a **mesma ROM**
+4. Controles físicos (Bluetooth/USB) funcionam automático, com mapeamento
+   manual nos ajustes. Teclado: Jogador 1 = setas + Z/X/A/S + Enter;
+   Jogador 2 = WASD + F/G/R/T + Espaço. No celular tem botões na tela
+5. Botão **🔄** sincroniza o estado com a sala se der alguma deriva
+
+Sem endereço de servidor no campo, a sala online é **direta entre os
+navegadores** (WebRTC): funciona, mas pode falhar em algumas redes e o dono
+precisa deixar a aba aberta. Com o Render, funciona de qualquer rede.
+
+---
+
+## 🖥️ Rodar no seu PC (opcional)
+
+Com Node.js instalado, na pasta do repositório:
+
+```bash
+node server.js
+```
+
+Isso sobe só o servidor das salas (status em `http://localhost:8080`).
+Pra usar como servidor, cole `http://SEU-IP:8080` no campo do site —
+só funciona pra quem estiver no mesmo Wi-Fi. (O `LIGAR-NO-PC.bat` é do
+pacote privado antigo, com código de entrada.)
 
 ---
 
 ## ⚙️ Recursos
 
-- Código de entrada privado
-- Salas online até 5 jogadores + fila de espectadores
-- Sincronização de estado (botão 🔄)
-- Dublagem pt-BR (anunciador por cima do jogo)
-- Filtros de vídeo (HD cores vivas, CRT, etc.)
-- Save/Load de estado
-- Mapeamento de controle por jogador
+- Salas online até 5 jogadores + fila de espectadores, código de 6 caracteres
+- Offline até 4 controles; celular, iPhone, PC e Android TV
+- Gráfico tratado leve (HD cores vivas, Nítido, CRT), proporção ajustável
+- Dublagem pt-BR (anunciador por cima do jogo, retransmitida pra sala)
+- Salvar/carregar estado, mapeamento de controle por jogador
 
----
+## Arquivos
 
-## Arquivos importantes
+| Arquivo       | Função                                             |
+|---------------|----------------------------------------------------|
+| `index.html`  | Site (GitHub Pages) — cada um carrega a própria ROM |
+| `server.js`   | Servidor das salas online (Render ou PC)           |
+| `render.yaml` | Blueprint do Render (web service Free)             |
+| `package.json`| Start do servidor (`node server.js`)               |
 
-| Arquivo       | Função                          |
-|---------------|---------------------------------|
-| `index.html`  | Site + emulador                 |
-| `server.js`   | Servidor privado + salas online |
-| `rom.smc`     | A ROM do jogo                   |
-| `data/`       | EmulatorJS + core snes9x        |
-
----
-
-Feito pra relíquia 💣  
+Feito pra relíquia 💣

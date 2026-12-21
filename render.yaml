@@ -1,0 +1,19 @@
+# Blueprint do Render — servidor das salas do Super Bomberman 5 (plano grátis).
+# No Render: New > Blueprint > conecte este repositório > Apply.
+# O servidor não tem ROM nem serve arquivo nenhum: é só a sala online.
+# O jogo fica no site do GitHub Pages e cada jogador carrega a própria ROM.
+services:
+  - type: web
+    name: super-bomberman-5-salas
+    runtime: node
+    plan: free
+    branch: main
+    buildCommand: echo "Sem dependencias pra instalar"
+    startCommand: node server.js
+    healthCheckPath: /healthz
+    autoDeploy: true
+    envVars:
+      - key: NODE_VERSION
+        value: "20"
+      # NÃO defina SITE_CODE aqui: sem ele o servidor roda em modo Render
+      # (status + salas). A porta vem automática em process.env.PORT.

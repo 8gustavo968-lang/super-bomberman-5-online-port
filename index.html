@@ -72,6 +72,11 @@ input,select{font-size:18px;padding:10px;border-radius:10px;border:2px solid #44
   <div class="screen" id="onlineScreen" style="display:none"><div class="card">
     <h1>🌐 Batalha online</h1>
     <div class="row">Seu nome: <input id="myName" maxlength="20" placeholder="Seu nome" style="width:200px"></div>
+    <div class="row">🌐 Servidor da sala (opcional):<br>
+    <input id="serverAddr" placeholder="https://super-bomberman-5-salas.onrender.com" style="width:min(420px,90vw);font-size:15px"></div>
+    <p class="small">Cola aí o endereço do servidor no Render pra sala funcionar de qualquer rede.<br>
+    Deixando <b>vazio</b>, a sala é direta entre os navegadores (pode falhar em algumas redes).<br>
+    No plano grátis o servidor dorme após 15 min sem uso e leva ~1 min pra acordar na primeira vez.</p>
     <button class="big" id="btnCreate">🏠 CRIAR SALA PRIVADA</button>
     <div class="row">— ou entre com o código que te passaram —</div>
     <div class="row"><input id="joinCode" maxlength="6" placeholder="CÓDIGO" style="width:180px;text-transform:uppercase;letter-spacing:4px">
@@ -121,7 +126,11 @@ const ACTIONS=[['up','⬆️ Cima',4],['down','⬇️ Baixo',5],['left','⬅️ 
  ['a','🅰️ A (bomba)',8],['b','🅱️ B',0],['x','❌ X',9],['y','🟡 Y',1],['start','▶️ START',3],['select','SELECT',2],['l','L',10],['r','R',11]];
 const ID2ACTION={};ACTIONS.forEach(([k,,id])=>ID2ACTION[id]=k);
 let mode=null,booted=false,paused=false,muted=false;
-const net={peer:null,conn:null,conns:{},myId:null,myPlayer:-1,members:[],code:null,isHost:false};
+const net={peer:null,conn:null,conns:{},ws:null,myId:null,myPlayer:-1,members:[],code:null,isHost:false};
+/* Endereço padrão do servidor das salas (Render). Depois de subir no Render,
+   cola o endereço aqui pra todo mundo já entrar sem digitar — ou usa o campo
+   na tela / o link com ?server=https://seu-servidor.onrender.com */
+const DEFAULT_SERVER='';
 const localState=[0,1,2,3,4].map(()=>({})); // player -> id -> bool (o que ESTE aparelho manda)
 const sentState=[0,1,2,3,4].map(()=>({}));
 function gm(){const e=window.EJS_emulator;return e&&e.gameManager}
@@ -163,9 +172,12 @@ $('#btnOffline').onclick=()=>{if(!requireRom())return;mode='offline';$('#menuScr
 $('#btnOnline').onclick=()=>{mode='online';$('#menuScreen').style.display='none';$('#onlineScreen').style.display='grid'};
 $('#btnBackMenu').onclick=()=>{$('#onlineScreen').style.display='none';$('#menuScreen').style.display='grid';mode=null};
 $('#btnPlayOnline').onclick=()=>{if(!requireRom())return;$('#onlineScreen').style.display='none';$('#btnSync').style.display='';startGame();maybeTouch()};
-/* ---------- rede / sala: WebRTC direto entre navegadores (PeerJS) ----------
-   GitHub Pages é estático (sem servidor): a sala é criada no navegador do dono
-   e os outros conectam direto nele pelo código. O código vira o endereço da sala. */
+/* ---------- rede / sala ----------
+   Dois jeitos, mesmo protocolo de mensagens:
+   1) Com endereço de servidor (Render): WebSocket no servidor das salas —
+      funciona de qualquer rede, dono não precisa segurar a sala.
+   2) Sem endereço: WebRTC direto entre navegadores (PeerJS) — a sala vive
+      no navegador do dono, que deixa a aba aberta. */
 function loadPeer(cb){
   if(window.Peer)return cb();
   const sc=document.createElement('script');
@@ -177,15 +189,50 @@ function myName(){return ($('#myName').value||'').trim()||'Jogador'}
 function genCode(){const c='ABCDEFGHJKMNPQRSTUVWXYZ23456789';let s='';
   for(let i=0;i<6;i++)s+=c[Math.floor(Math.random()*c.length)];return s}
 function sendNet(m){
+  if(net.ws&&net.ws.readyState===1){try{net.ws.send(JSON.stringify(m))}catch(e){}return}
   if(net.isHost){Object.values(net.conns).forEach(c=>{try{c.send(m)}catch(e){}})}
   else if(net.conn&&net.conn.open){try{net.conn.send(m)}catch(e){}}
+}
+/* endereço do servidor: ?server= no link > campo na tela > DEFAULT_SERVER */
+function serverAddr(){
+  const q=new URLSearchParams(location.search).get('server');
+  return (q||$('#serverAddr').value||DEFAULT_SERVER||'').trim().replace(/\/+$/,'');
+}
+(function initServerField(){
+  const q=new URLSearchParams(location.search).get('server');
+  $('#serverAddr').value=q||store.get('server','')||DEFAULT_SERVER;
+  $('#serverAddr').addEventListener('change',()=>store.set('server',$('#serverAddr').value.trim()));
+})();
+/* conecta no servidor das salas (acorda o Render antes) e manda create/join */
+async function connectServer(firstMsg){
+  const base=serverAddr();
+  const httpBase=/^https?:\/\//i.test(base)?base:'https://'+base;
+  const wsBase=httpBase.replace(/^http/i,'ws');
+  $('#netMsg').textContent='🌐 Acordando o servidor… no plano grátis pode levar ~1 min na primeira vez.';
+  try{await fetch(httpBase+'/healthz',{cache:'no-store'})}catch(e){}
+  let tries=0;
+  const attempt=()=>{
+    const ws=new WebSocket(wsBase);net.ws=ws;let opened=false;
+    ws.onopen=()=>{opened=true;$('#netMsg').textContent='Conectado no servidor! Entrando na sala…';
+      ws.send(JSON.stringify(firstMsg))};
+    ws.onmessage=e=>{let m;try{m=JSON.parse(e.data)}catch(err){return}netMsg(m)};
+    ws.onclose=()=>{if(net.ws===ws)net.ws=null;
+      if(!opened&&++tries<6){$('#netMsg').textContent='🌐 Servidor acordando… tentando de novo ('+tries+'/6)';
+        setTimeout(attempt,8000)}
+      else if(!opened)$('#netMsg').textContent='😕 Não consegui falar com o servidor. Confira o endereço e tenta de novo.';
+      else toast('🔌 Conexão com a sala caiu')};
+    ws.onerror=()=>{try{ws.close()}catch(e){}};
+  };
+  attempt();
 }
 function broadcastRoster(){sendNet({t:'roster',members:net.members});renderRoster()}
 function assignPlayers(){
   const used=new Set(net.members.filter(m=>m.player>=0).map(m=>m.player));
   net.members.forEach(m=>{if(m.player<0){for(let p=1;p<=4;p++)if(!used.has(p)){m.player=p;used.add(p);break}}});
 }
-$('#btnCreate').onclick=()=>loadPeer(()=>{
+$('#btnCreate').onclick=()=>{
+  if(serverAddr())return connectServer({t:'create',name:myName()});
+  loadPeer(()=>{
   const code=genCode();$('#netMsg').textContent='Criando sala…';
   net.peer=new Peer('bm5jose-'+code);
   net.peer.on('open',()=>{net.isHost=true;net.myId='host';net.code=code;net.myPlayer=0;
@@ -202,7 +249,8 @@ $('#btnCreate').onclick=()=>loadPeer(()=>{
       if(gone){toast('👋 '+gone.name+' saiu da sala');sendNet({t:'left',name:gone.name})}});
   });
   net.peer.on('error',e=>{$('#netMsg').textContent='😕 Erro ao criar a sala ('+e.type+'). Tenta de novo.'});
-});
+  });
+};
 function hostData(conn,m){
   if(m.t==='join'){
     net.conns[conn.peer]=conn;
@@ -220,6 +268,7 @@ function hostData(conn,m){
 }
 $('#btnJoin').onclick=()=>{const code=$('#joinCode').value.toUpperCase().trim();
   if(code.length!==6)return toast('🔑 Digite o código de 6 caracteres');
+  if(serverAddr())return connectServer({t:'join',code,name:myName()});
   loadPeer(()=>{
     $('#netMsg').textContent='Procurando a sala '+code+'…';
     net.peer=new Peer();
@@ -235,15 +284,22 @@ $('#btnJoin').onclick=()=>{const code=$('#joinCode').value.toUpperCase().trim();
     net.peer.on('error',e=>{if(!joined)$('#netMsg').textContent=
       '🔑 Não achei essa sala ('+e.type+'). Confira o código com quem criou.'});
   })};
-$('#btnLeave').onclick=()=>{if(net.peer)net.peer.destroy();
-  net.peer=null;net.conn=null;net.conns={};net.myPlayer=-1;net.members=[];net.isHost=false;
+$('#btnLeave').onclick=()=>{if(net.ws){try{net.ws.send(JSON.stringify({t:'leave'}));net.ws.close()}catch(e){}}
+  if(net.peer)net.peer.destroy();
+  net.ws=null;net.peer=null;net.conn=null;net.conns={};net.myPlayer=-1;net.members=[];net.isHost=false;
   $('#roomInfo').style.display='none';$('#netMsg').textContent='Você saiu da sala.'};
 function roleLabel(p){return p>=0?'🎮 Jogador '+(p+1):'👀 Fila (espectador)'}
 function renderRoster(){$('#roster').innerHTML=net.members.map(m=>
   '<div>'+roleLabel(m.player)+' — <b>'+m.name.replace(/</g,'&lt;')+'</b>'+(m.id===net.myId?' (você)':'')+'</div>').join('');
   const me=net.members.find(m=>m.id===net.myId);if(me)net.myPlayer=me.player;}
 function netMsg(m){
-  if(m.t==='joined'){net.myId=m.myId;net.code=m.code;net.members=m.members;net.isHost=false;
+  if(m.t==='created'){net.myId=m.myId;net.code=m.code;net.members=m.members;net.isHost=true;
+    $('#roomCode').textContent=m.code;$('#roomInfo').style.display='block';
+    $('#netMsg').textContent='Sala criada no servidor! Passa o código só pra quem vai jogar 🔐';
+    renderRoster();toast('Você é 🎮 Jogador 1');}
+  else if(m.t==='badCode'){$('#netMsg').textContent='🔑 Código errado ou sala fechada. Confira o código com quem criou.'}
+  else if(m.t==='wantState'){if(net.isHost)sendState(m.to)}
+  else if(m.t==='joined'){net.myId=m.myId;net.code=m.code;net.members=m.members;net.isHost=false;
     $('#roomCode').textContent=m.code;$('#roomInfo').style.display='block';
     $('#netMsg').textContent='Você entrou na sala! 🎉';renderRoster();
     toast('Você é '+roleLabel(net.myPlayer));}
@@ -264,6 +320,7 @@ function loadStateB64(b64){const g=gm();if(!g||!g.loadState||!b64)return;
     for(let i=0;i<bin.length;i++)bytes[i]=bin.charCodeAt(i);
     g.loadState(bytes);toast('🔄 Sincronizado com a sala!')}catch(e){}}
 function sendState(to){const d=stateToB64();if(!d)return;
+  if(net.ws){sendNet(to?{t:'state',data:d,to}:{t:'state',data:d});return}
   if(to&&net.conns[to]){try{net.conns[to].send({t:'state',data:d})}catch(e){}}
   else sendNet({t:'state',data:d})}
 $('#btnSync').onclick=()=>{if(net.isHost){sendState();toast('🔄 Estado enviado pra sala')}
