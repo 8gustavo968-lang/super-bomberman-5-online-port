@@ -31,6 +31,13 @@ const server = http.createServer((req, res) => {
     res.end(JSON.stringify({ok:true, service:'bomberman5-salas', rooms:rooms.size}));
     return;
   }
+  // Lobby: lista das salas PÚBLICAS (privadas nunca aparecem aqui).
+  if (url.pathname === '/api/rooms') {
+    res.writeHead(200, {'Content-Type':'application/json',
+      'Access-Control-Allow-Origin':'*','Cache-Control':'no-store'});
+    res.end(JSON.stringify({ok:true, rooms:publicRooms()}));
+    return;
+  }
   if (!PRIVATE) {
     // Render: só a página de status. Nenhum arquivo do repositório é servido.
     res.writeHead(200, {'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store'});
@@ -87,7 +94,11 @@ const q=new URLSearchParams(location.search).get('code');if(q){document.getEleme
 // input/state/announce são retransmitidos pra sala; wantState pede o estado
 // ao dono da sala. Até 5 jogadores; do 6º em diante, fila de espectadores
 // que assume automaticamente quando alguém sai.
-const rooms = new Map(); // code -> {code, members:[{id,name,ws,player}]} player 0..4 ou -1
+const rooms = new Map(); // code -> {code,name,public,members:[{id,name,ws,player}]} player 0..4 ou -1
+function publicRooms(){return [...rooms.values()].filter(r => r.public).map(r => ({
+  code:r.code, name:r.name, host:r.members[0] ? r.members[0].name : '',
+  players:r.members.filter(m => m.player >= 0).length,
+  total:r.members.length}))}
 let nextId = 1;
 const MAX_PAYLOAD = 4 * 1024 * 1024; // estado do jogo em base64 cabe folgado
 function wsSend(ws, obj){if (ws.destroyed) return;const data = Buffer.from(JSON.stringify(obj));
@@ -160,19 +171,26 @@ function leaveRoom(me){if (!me.room) return;const room = me.room;me.room = null;
   else {recompute(room);broadcast(room, {t:'left', name:me.name});}}
 function handle(me, msg){
   if (!msg || typeof msg.t !== 'string') return;
+  if (msg.t === 'list') { // lobby das salas públicas (sem entrar em nenhuma)
+    wsSend(me.ws, {t:'rooms', rooms:publicRooms()});return;}
   if (msg.t === 'create') {leaveRoom(me);
     let code = genCode();while (rooms.has(code)) code = genCode();
-    const room = {code, members:[me]};
+    const isPublic = !!msg.public;
+    const room = {code, public:isPublic, members:[me],
+      name:String(msg.roomName || '').trim().slice(0, 30) ||
+        (isPublic ? 'Sala de ' + String(msg.name || 'Jogador').slice(0, 20) : 'Sala privada')};
     me.room = room;me.name = String(msg.name || 'Dono da sala').slice(0, 20);
     rooms.set(code, room);recompute(room);
-    wsSend(me.ws, {t:'created', code, myId:me.id, members:roster(room)});return;}
+    wsSend(me.ws, {t:'created', code, public:isPublic, roomName:room.name,
+      myId:me.id, members:roster(room)});return;}
   if (msg.t === 'join') {leaveRoom(me);
     const code = String(msg.code || '').toUpperCase().trim();
     const room = rooms.get(code);
     if (!room) {wsSend(me.ws, {t:'badCode'});return;}
     me.room = room;me.name = String(msg.name || 'Jogador').slice(0, 20);
     room.members.push(me);recompute(room);
-    wsSend(me.ws, {t:'joined', code, myId:me.id, members:roster(room)});
+    wsSend(me.ws, {t:'joined', code, public:room.public, roomName:room.name,
+      myId:me.id, members:roster(room)});
     broadcast(room, {t:'entered', name:me.name}, me.id);
     // pede o estado atual pro dono (primeiro da sala) sincronizar quem chegou
     if (room.members[0] && room.members[0] !== me)

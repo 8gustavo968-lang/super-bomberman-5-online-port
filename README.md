@@ -1,7 +1,7 @@
 # 💣 Super Bomberman 5 Online Port
 
 Site pra jogar **Super Bomberman 5** (SNES) no navegador — offline ou online
-(até 5 jogadores + fila de espectadores), com sala privada por código.
+(até 5 jogadores + fila de espectadores), com sala **pública** (lista/lobby, entra sem código) ou **privada** por código.
 
 **Sem ROM no repositório:** cada jogador carrega a própria ROM do aparelho
 (o arquivo fica só no navegador, nunca sobe pra lugar nenhum).
@@ -31,15 +31,11 @@ O site fica no **GitHub Pages** e o servidor das salas roda no **Render**
 
 ### 2. Ligar o site ao servidor
 
-Abra o site do GitHub Pages, entre em **🌐 MODO ONLINE** e cole o endereço
-do Render no campo **“Servidor da sala”**. Ele fica salvo no aparelho.
-
-Jeitos de já deixar pronto pra galera:
-
-- Mandar o link do site com o servidor embutido:
-  `https://8gustavo968-lang.github.io/super-bomberman-5-online-port/?server=https://super-bomberman-5-salas.onrender.com`
-- Ou colar o endereço na constante `DEFAULT_SERVER` no começo do script do
-  `index.html` e dar push.
+✅ **Já está ligado:** o `index.html` já vem com
+`DEFAULT_SERVER = https://super-bomberman-5-salas.onrender.com` — a galera
+não precisa colar nada, é só abrir o site e jogar. (Se um dia trocar o
+servidor, dá pra colar outro endereço no campo **“Servidor da sala”** ou
+usar o link com `?server=https://seu-servidor.onrender.com`.)
 
 ### ⚠️ Plano grátis dorme
 
@@ -58,9 +54,11 @@ acorda ele.
 1. Abra o site e escolha **sua ROM** (.smc, .sfc ou .zip)
 2. Escolha:
    - **🎮 Modo Offline** → até 4 controles no mesmo aparelho
-   - **🌐 Modo Online** → **🏠 Criar sala** (gera código de 6 caracteres) ou
-     **🔑 Entrar** com o código que te passaram. Até 5 jogam; do 6º em
-     diante fica na fila assistindo e assume quando alguém sair
+   - **🌐 Modo Online** → escolha uma **🌍 sala pública** na lista (entra
+     com um toque, sem código), ou crie a sua: **pública** (aparece na
+     lista pra qualquer um) ou **🔐 privada** (só entra quem tiver o código
+     de 6 caracteres). Até 5 jogam; do 6º em diante fica na fila assistindo
+     e assume quando alguém sair
 3. No jogo, o dono escolhe o modo batalha com o número de jogadores da sala.
    Todo mundo precisa carregar a **mesma ROM**
 4. Controles físicos (Bluetooth/USB) funcionam automático, com mapeamento
@@ -91,7 +89,7 @@ pacote privado antigo, com código de entrada.)
 
 ## ⚙️ Recursos
 
-- Salas online até 5 jogadores + fila de espectadores, código de 6 caracteres
+- Salas online até 5 jogadores + fila de espectadores: públicas no lobby (sem código) e privadas com código de 6 caracteres
 - Offline até 4 controles; celular, iPhone, PC e Android TV
 - Gráfico tratado leve (HD cores vivas, Nítido, CRT), proporção ajustável
 - Dublagem pt-BR (anunciador por cima do jogo, retransmitida pra sala)

@@ -65,24 +65,29 @@ input,select{font-size:18px;padding:10px;border-radius:10px;border:2px solid #44
       <input type="file" id="romFile" accept=".smc,.sfc,.zip" style="display:none"></label></div>
     <p class="small" id="romStatus">⚠️ Escolha a ROM primeiro pra poder jogar.</p>
     <button class="big" id="btnOffline">🎮 MODO OFFLINE<br><span class="small">até 4 controles no mesmo aparelho</span></button>
-    <button class="big" id="btnOnline">🌐 MODO ONLINE<br><span class="small">batalha até 5 jogadores, sala privada com código</span></button>
+    <button class="big" id="btnOnline">🌐 MODO ONLINE<br><span class="small">batalha até 5 jogadores, sala pública ou privada com código</span></button>
     <p class="small">Celular, iPhone, PC e Android TV — controle físico, teclado ou toque.</p>
   </div></div>
 
   <div class="screen" id="onlineScreen" style="display:none"><div class="card">
     <h1>🌐 Batalha online</h1>
     <div class="row">Seu nome: <input id="myName" maxlength="20" placeholder="Seu nome" style="width:200px"></div>
-    <div class="row">🌐 Servidor da sala (opcional):<br>
+    <div class="row">🌐 Servidor da sala (já vem preenchido):<br>
     <input id="serverAddr" placeholder="https://super-bomberman-5-salas.onrender.com" style="width:min(420px,90vw);font-size:15px"></div>
-    <p class="small">Cola aí o endereço do servidor no Render pra sala funcionar de qualquer rede.<br>
-    Deixando <b>vazio</b>, a sala é direta entre os navegadores (pode falhar em algumas redes).<br>
-    No plano grátis o servidor dorme após 15 min sem uso e leva ~1 min pra acordar na primeira vez.</p>
-    <button class="big" id="btnCreate">🏠 CRIAR SALA PRIVADA</button>
-    <div class="row">— ou entre com o código que te passaram —</div>
+    <p class="small">O servidor oficial já tá aí — não precisa colar nada. 🎉<br>
+    No plano grátis ele dorme após 15 min sem uso e leva ~1 min pra acordar na primeira vez.</p>
+    <h2>🌍 Salas públicas</h2>
+    <div id="lobby"><p class="small">Procurando salas públicas…</p></div>
+    <button id="btnRefreshLobby">🔄 Atualizar lista</button>
+    <h2>🏠 Criar sua sala</h2>
+    <div class="row">Nome da sala: <input id="roomName" maxlength="30" placeholder="Ex.: Batalha da galera" style="width:220px"></div>
+    <button class="big" id="btnCreatePublic">🌍 CRIAR SALA PÚBLICA<br><span class="small">aparece na lista, qualquer um entra sem código</span></button>
+    <button class="big" id="btnCreate">🔐 CRIAR SALA PRIVADA<br><span class="small">só entra quem tiver o código</span></button>
+    <div class="row">— ou entre na sala privada com o código que te passaram —</div>
     <div class="row"><input id="joinCode" maxlength="6" placeholder="CÓDIGO" style="width:180px;text-transform:uppercase;letter-spacing:4px">
     <button id="btnJoin" style="font-size:18px;padding:10px 18px">🔑 Entrar</button></div>
     <div id="roomInfo" style="display:none">
-      <div class="row">Código da sala (passa só pra quem vai jogar):</div>
+      <div class="row" id="roomCodeLabel">Código da sala (passa só pra quem vai jogar):</div>
       <div id="roomCode">------</div>
       <div id="roster"></div>
       <p class="small">Até <b>5 jogadores</b> na batalha; quem chegar depois assiste na fila e assume quando alguém sair.<br>
@@ -130,7 +135,7 @@ const net={peer:null,conn:null,conns:{},ws:null,myId:null,myPlayer:-1,members:[]
 /* Endereço padrão do servidor das salas (Render). Depois de subir no Render,
    cola o endereço aqui pra todo mundo já entrar sem digitar — ou usa o campo
    na tela / o link com ?server=https://seu-servidor.onrender.com */
-const DEFAULT_SERVER='';
+const DEFAULT_SERVER='https://super-bomberman-5-salas.onrender.com';
 const localState=[0,1,2,3,4].map(()=>({})); // player -> id -> bool (o que ESTE aparelho manda)
 const sentState=[0,1,2,3,4].map(()=>({}));
 function gm(){const e=window.EJS_emulator;return e&&e.gameManager}
@@ -169,7 +174,7 @@ function startGame(){if(booted||!requireRom())return;window.EJS_gameUrl=romUrl;
   const s=document.createElement('script');s.src='https://cdn.emulatorjs.org/stable/data/loader.js';document.body.appendChild(s)}
 /* ---------- menu / modos ---------- */
 $('#btnOffline').onclick=()=>{if(!requireRom())return;mode='offline';$('#menuScreen').style.display='none';startGame();maybeTouch()};
-$('#btnOnline').onclick=()=>{mode='online';$('#menuScreen').style.display='none';$('#onlineScreen').style.display='grid'};
+$('#btnOnline').onclick=()=>{mode='online';$('#menuScreen').style.display='none';$('#onlineScreen').style.display='grid';refreshLobby()};
 $('#btnBackMenu').onclick=()=>{$('#onlineScreen').style.display='none';$('#menuScreen').style.display='grid';mode=null};
 $('#btnPlayOnline').onclick=()=>{if(!requireRom())return;$('#onlineScreen').style.display='none';$('#btnSync').style.display='';startGame();maybeTouch()};
 /* ---------- rede / sala ----------
@@ -230,8 +235,34 @@ function assignPlayers(){
   const used=new Set(net.members.filter(m=>m.player>=0).map(m=>m.player));
   net.members.forEach(m=>{if(m.player<0){for(let p=1;p<=4;p++)if(!used.has(p)){m.player=p;used.add(p);break}}});
 }
-$('#btnCreate').onclick=()=>{
-  if(serverAddr())return connectServer({t:'create',name:myName()});
+/* ---------- lobby das salas públicas ---------- */
+function esc(s){return String(s||'').replace(/</g,'&lt;')}
+async function refreshLobby(){
+  const box=$('#lobby');if(!box)return;
+  const base=serverAddr();
+  if(!base){box.innerHTML='<p class="small">Salas públicas precisam do servidor preenchido aí em cima.</p>';return}
+  const httpBase=/^https?:\/\//i.test(base)?base:'https://'+base;
+  box.innerHTML='<p class="small">🌐 Procurando salas públicas… (se o servidor tiver dormindo, leva ~1 min)</p>';
+  try{
+    const r=await fetch(httpBase+'/api/rooms',{cache:'no-store'});
+    const d=await r.json();const list=d.rooms||[];
+    if(!list.length){box.innerHTML='<p class="small">Nenhuma sala pública aberta agora 😴<br>Cria a sua aí embaixo e chama a galera!</p>';return}
+    box.innerHTML=list.map(rm=>'<div class="row" style="display:flex;justify-content:space-between;align-items:center;gap:10px;background:#23234a;border-radius:12px;padding:10px 14px;margin:6px 0">'+
+      '<div style="text-align:left"><b>'+esc(rm.name)+'</b><br><span class="small">dono: '+esc(rm.host)+' • 🎮 '+rm.players+'/5 jogadores'+(rm.total>5?' • 👀 '+(rm.total-5)+' na fila':'')+'</span></div>'+
+      '<button data-joinpub="'+esc(rm.code)+'" style="font-size:17px;padding:10px 16px">▶️ Entrar</button></div>').join('');
+    box.querySelectorAll('[data-joinpub]').forEach(b=>b.onclick=()=>connectServer({t:'join',code:b.dataset.joinpub,name:myName()}));
+  }catch(e){box.innerHTML='<p class="small">😕 Não consegui falar com o servidor agora. Toca em atualizar daqui a pouco.</p>'}
+}
+$('#btnRefreshLobby').onclick=refreshLobby;
+function createRoom(isPublic){
+  const roomName=($('#roomName').value||'').trim();
+  if(serverAddr())return connectServer({t:'create',name:myName(),public:isPublic,roomName});
+  if(isPublic)return toast('🌍 Sala pública precisa do servidor preenchido aí em cima');
+  createPeerRoom();
+}
+$('#btnCreatePublic').onclick=()=>createRoom(true);
+$('#btnCreate').onclick=()=>createRoom(false);
+function createPeerRoom(){
   loadPeer(()=>{
   const code=genCode();$('#netMsg').textContent='Criando sala…';
   net.peer=new Peer('bm5jose-'+code);
@@ -250,7 +281,7 @@ $('#btnCreate').onclick=()=>{
   });
   net.peer.on('error',e=>{$('#netMsg').textContent='😕 Erro ao criar a sala ('+e.type+'). Tenta de novo.'});
   });
-};
+}
 function hostData(conn,m){
   if(m.t==='join'){
     net.conns[conn.peer]=conn;
@@ -294,13 +325,17 @@ function renderRoster(){$('#roster').innerHTML=net.members.map(m=>
   const me=net.members.find(m=>m.id===net.myId);if(me)net.myPlayer=me.player;}
 function netMsg(m){
   if(m.t==='created'){net.myId=m.myId;net.code=m.code;net.members=m.members;net.isHost=true;
-    $('#roomCode').textContent=m.code;$('#roomInfo').style.display='block';
-    $('#netMsg').textContent='Sala criada no servidor! Passa o código só pra quem vai jogar 🔐';
-    renderRoster();toast('Você é 🎮 Jogador 1');}
+    $('#roomCode').textContent=m.public?('🌍 '+m.roomName):m.code;
+    $('#roomCodeLabel').textContent=m.public?'Sala pública — já tá na lista pra galera entrar!':'Código da sala (passa só pra quem vai jogar):';
+    $('#roomInfo').style.display='block';
+    $('#netMsg').textContent=m.public?'Sala pública criada! Qualquer um entra pela lista, sem código 🌍':'Sala privada criada! Passa o código só pra quem vai jogar 🔐';
+    renderRoster();toast('Você é 🎮 Jogador 1');refreshLobby();}
   else if(m.t==='badCode'){$('#netMsg').textContent='🔑 Código errado ou sala fechada. Confira o código com quem criou.'}
   else if(m.t==='wantState'){if(net.isHost)sendState(m.to)}
   else if(m.t==='joined'){net.myId=m.myId;net.code=m.code;net.members=m.members;net.isHost=false;
-    $('#roomCode').textContent=m.code;$('#roomInfo').style.display='block';
+    $('#roomCode').textContent=m.public?('🌍 '+(m.roomName||'Sala pública')):m.code;
+    $('#roomCodeLabel').textContent=m.public?'Você entrou na sala pública:':'Código da sala:';
+    $('#roomInfo').style.display='block';
     $('#netMsg').textContent='Você entrou na sala! 🎉';renderRoster();
     toast('Você é '+roleLabel(net.myPlayer));}
   else if(m.t==='roster'){const before=net.myPlayer;net.members=m.members;renderRoster();
