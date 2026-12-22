@@ -1193,10 +1193,12 @@ function openMirror(part){mirrorScreen.style.display='grid';
   if(f&&f.offsetParent!==null)try{f.focus()}catch(e){}}
 function closeMirrorScreen(){mirrorScreen.style.display='none'}
 (function mirrorButtons(){
-  const menu=$('#menuScreen .card'),onlineBtn=$('#btnOnline');
-  if(menu&&onlineBtn){const b=mirrorEl(`<button class="big" id="btnMirror">📺 MODO TV (ESPELHO)<br>
-    <span class="small">TV sem ROM mostra o jogo do celular — controle da TV comanda</span></button>`);
-    onlineBtn.insertAdjacentElement('afterend',b);b.onclick=()=>openMirror();}
+  let b=$('#btnMirror');
+  if(!b){const onlineBtn=$('#btnOnline');
+    if(onlineBtn){b=mirrorEl(`<button class="big" id="btnMirror">📺 MODO TV<br>
+    <span class="small">espelhar na TV sem ROM — ou receber como TV</span></button>`);
+    onlineBtn.insertAdjacentElement('beforebegin',b);}}
+  if(b)b.onclick=()=>openMirror();
   const bar=$('#bar');
   if(bar){const b=mirrorEl('<button id="btnMirrorBar" title="Modo TV (espelho)">📺</button>');
     bar.appendChild(b);b.onclick=()=>openMirror();}
