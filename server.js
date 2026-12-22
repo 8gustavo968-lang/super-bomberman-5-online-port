@@ -246,6 +246,13 @@ function handlePrivate(req, res, url){
     privRom = null;
     return json(200, {ok:true});
   }
+  if (p === '/privado/sw.js' && req.method === 'GET') {
+    fs.readFile(path.join(ROOT, 'sw.js'), (e, d) => {
+      if (e) return notFound();
+      res.writeHead(200, {'Content-Type':'text/javascript',
+        'Service-Worker-Allowed':'/privado','Cache-Control':'no-cache'});
+      res.end(d);});
+    return;}
   if (p !== '/privado' || req.method !== 'GET') return notFound();
   if (!auth) {
     if (url.searchParams.has('k')) {noteFail(req);return notFound()}
@@ -282,14 +289,14 @@ const server = http.createServer((req, res) => {
   if (url.pathname === '/healthz' || url.pathname === '/api/ping') {
     res.writeHead(200, {'Content-Type':'application/json',
       'Access-Control-Allow-Origin':'*','Cache-Control':'no-store'});
-    res.end(JSON.stringify({ok:true, service:'bomberman5-salas', version:'2.5', rooms:rooms.size}));
+    res.end(JSON.stringify({ok:true, service:'bomberman5-salas', version:'2.6', rooms:rooms.size}));
     return;
   }
   // Lobby: lista das salas PÚBLICAS (privadas nunca aparecem aqui).
   if (url.pathname === '/api/rooms') {
     res.writeHead(200, {'Content-Type':'application/json',
       'Access-Control-Allow-Origin':'*','Cache-Control':'no-store'});
-    res.end(JSON.stringify({ok:true, version:'2.5', rooms:publicRooms()}));
+    res.end(JSON.stringify({ok:true, version:'2.6', rooms:publicRooms()}));
     return;
   }
   if (url.pathname === '/privado' || url.pathname.startsWith('/privado/')) {
@@ -378,6 +385,24 @@ function wsSend(ws, obj){if (ws.destroyed) return;const data = Buffer.from(JSON.
   else {head = Buffer.alloc(10);head[0] = 0x81;head[1] = 127;
     head.writeBigUInt64BE(BigInt(data.length), 2);}
   try{ws.write(Buffer.concat([head, data]))}catch(e){}}
+function wsSendBinary(ws, buf){if (ws.destroyed) return;
+  let head;if (buf.length < 126) head = Buffer.from([0x82, buf.length]);
+  else if (buf.length < 65536) {head = Buffer.alloc(4);head[0] = 0x82;head[1] = 126;
+    head.writeUInt16BE(buf.length, 2);}
+  else {head = Buffer.alloc(10);head[0] = 0x82;head[1] = 127;
+    head.writeBigUInt64BE(BigInt(buf.length), 2);}
+  try{ws.write(Buffer.concat([head, buf]))}catch(e){}}
+/* 📤 ROM do celular pra TV (offline): TV mostra código, celular envia o
+   arquivo em pedaços com confirmação; servidor só repassa, nada guardado. */
+const romTransfers = new Map(); // code -> {code,tv,phone,bytes}
+function romPeer(me){const t=me.romT;if(!t)return null;
+  return t.tv===me?t.phone:t.tv}
+function romLeave(me,notify){
+  const t=me.romT;if(!t)return;me.romT=null;me.romRole=null;
+  const peer=t.tv===me?t.phone:t.tv;
+  if(t.tv===me)t.tv=null;if(t.phone===me)t.phone=null;
+  if(!t.tv&&!t.phone)romTransfers.delete(t.code);
+  if(notify&&peer)wsSend(peer.ws,{t:'romPeerLeft'});}
 function roster(room){return room.members.map(m => ({id:m.id, name:m.name, player:m.player}))}
 function broadcast(room, obj, exceptId){
   for (const m of room.members) if (m.id !== exceptId) wsSend(m.ws, obj);}
@@ -393,7 +418,7 @@ server.on('upgrade', (req, socket) => {
   socket.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n' +
     'Connection: Upgrade\r\nSec-WebSocket-Accept: ' + accept + '\r\n\r\n');
   socket.setNoDelay(true);
-  let buf = Buffer.alloc(0), frags = [], fragBytes = 0;
+  let buf = Buffer.alloc(0), frags = [], fragBytes = 0, fragOp = 1;
   const me = {id:nextId++, name:'Jogador', ws:socket, player:-1, room:null};
   // keepalive: ping a cada 30s mantém a conexão (e o Render acordado na partida)
   const ping = setInterval(() => {try{socket.write(Buffer.from([0x89, 0]))}catch(e){}}, 30000);
@@ -415,17 +440,20 @@ server.on('upgrade', (req, socket) => {
       if (op === 9) {try{socket.write(Buffer.from([0x8a, 0]))}catch(e){}continue;}
       if (op === 10) continue; // pong
       if (op === 0 || op === 1 || op === 2) { // texto (aceita fragmentado)
+        if (op !== 0) fragOp = op;
         frags.push(payload);fragBytes += payload.length;
         if (fragBytes > MAX_PAYLOAD) {socket.destroy();return;}
         if (!fin) continue;
         const full = Buffer.concat(frags);frags = [];fragBytes = 0;
+        if (fragOp === 2 && full.length && (full[0] === 1 || full[0] === 2 || full[0] === 3)) {
+          handleBinary(me, full);continue;}
         let msg;try{msg = JSON.parse(full.toString())}catch(e){continue}
         handle(me, msg);
       }
     }});
   let cleaned = false;
   const cleanup = () => {if (cleaned) return;cleaned = true;clearInterval(ping);
-    mirrorLeave(me,true);
+    mirrorLeave(me,true);romLeave(me,true);
     if (me.room) {const room = me.room;me.room = null;
       room.members = room.members.filter(m => m !== me);
       if (!room.members.length) rooms.delete(room.code);
@@ -443,6 +471,7 @@ function leaveRoom(me){if (!me.room) return;const room = me.room;me.room = null;
 function handle(me, msg){
   if (!msg || typeof msg.t !== 'string') return;
   if (msg.t.startsWith('mirror')) return handleMirror(me, msg);
+  if (msg.t.startsWith('rom')) return handleRom(me, msg);
   if (msg.t === 'list') { // lobby das salas públicas (sem entrar em nenhuma)
     wsSend(me.ws, {t:'rooms', rooms:publicRooms()});return;}
   if (msg.t === 'create') {leaveRoom(me);
@@ -526,8 +555,9 @@ function handleMirror(me, msg){
     if (s&&s.tv&&s.tv!==me) mirrorLeave(s.tv,false);
     if (!s){code=genCode();while(mirrors.has(code))code=genCode();
       s={code,tv:null,phone:null,lastFrameAt:0};mirrors.set(code,s);}
-    s.tv=me;me.mirror=s;me.mirrorRole='tv';
-    wsSend(me.ws,{t:'mirrorCode',code:s.code});
+    s.tv=me;me.mirror=s;me.mirrorRole='tv';me.mirrorV2=msg.v===2;
+    if(msg.mode==='speed'||msg.mode==='quality')s.mode=msg.mode;
+    wsSend(me.ws,{t:'mirrorCode',code:s.code,v:2});
     if (s.phone){wsSend(me.ws,{t:'mirrorPeer'});
       wsSend(s.phone.ws,{t:'mirrorJoined',code:s.code});} // celular reenvia tela+som
     return;}
@@ -537,8 +567,8 @@ function handleMirror(me, msg){
     const s=mirrors.get(code);
     if (!s||!s.tv){wsSend(me.ws,{t:'mirrorBad'});return;}
     if (s.phone&&s.phone!==me) mirrorLeave(s.phone,true);
-    s.phone=me;me.mirror=s;me.mirrorRole='phone';
-    wsSend(me.ws,{t:'mirrorJoined',code:s.code});
+    s.phone=me;me.mirror=s;me.mirrorRole='phone';me.mirrorV2=msg.v===2;
+    wsSend(me.ws,{t:'mirrorJoined',code:s.code,v:2,mode:s.mode});
     wsSend(s.tv.ws,{t:'mirrorPeer'});
     return;}
   const peer=mirrorPeer(me);
@@ -555,20 +585,94 @@ function handleMirror(me, msg){
     if (me.mirrorRole!=='phone') return;
     if (typeof msg.data!=='string'||msg.data.length>350000) return;
     const now=Date.now();
-    if (now-me.mirror.lastFrameAt<33) return; // teto ~30fps no relay
+    if (now-me.mirror.lastFrameAt<25) return; // teto ~40fps no relay
+    if (peer.ws.writableLength>262144) return; // TV atrasada: descarta o velho
     me.mirror.lastFrameAt=now;
     wsSend(peer.ws,{t:'mirrorFrame',data:msg.data,
-      w:Math.min(1920,msg.w|0),h:Math.min(1080,msg.h|0)});return;}
+      w:Math.min(1920,msg.w|0),h:Math.min(1080,msg.h|0),
+      seq:msg.seq|0,ts:msg.ts|0});return;}
   if (msg.t === 'mirrorAudio') { // som do jogo celular -> TV (PCM base64)
     if (me.mirrorRole!=='phone') return;
     if (typeof msg.data!=='string'||msg.data.length>40000) return;
+    if (peer.ws.writableLength>131072) return; // som velho não enfileira
     const rate=Math.min(48000,Math.max(8000,msg.rate|0||22050));
     wsSend(peer.ws,{t:'mirrorAudio',rate,data:msg.data});return;}
-  if (msg.t === 'mirrorAck') {wsSend(peer.ws,{t:'mirrorAck'});return;}
+  if (msg.t === 'mirrorAck') {
+    wsSend(peer.ws,{t:'mirrorAck',seq:msg.seq|0,ts:msg.ts|0});return;}
+  if (msg.t === 'mirrorPref') {
+    if (msg.mode!=='speed'&&msg.mode!=='quality') return;
+    me.mirror.mode=msg.mode;
+    wsSend(peer.ws,{t:'mirrorPref',mode:msg.mode});return;}
+  if (msg.t === 'mirrorStat') {
+    wsSend(peer.ws,{t:'mirrorStat',rtt:Math.min(5000,msg.rtt|0),
+      jitter:Math.min(5000,msg.jitter|0),
+      path:['host','srflx','relay'].includes(msg.path)?msg.path:undefined});return;}
   if (msg.t === 'mirrorInput') { // controle da TV -> celular
     if (me.mirrorRole!=='tv') return;
     if (!Number.isInteger(msg.mask)||msg.mask<0||msg.mask>0xfff) return;
     wsSend(peer.ws,{t:'mirrorInput',mask:msg.mask});return;}
+}
+/* Mídia binária do espelho (tipo 1=quadro, 2=áudio) e da ROM (3=pedaço):
+   repassa cru pra quem é v2; cliente antigo recebe convertido em JSON. */
+function handleBinary(me, buf){
+  const type=buf[0];
+  if (type===3) { // pedaço da ROM celular -> TV
+    if (me.romRole!=='phone'||!me.romT) return;
+    const peer=romPeer(me);if(!peer) return;
+    if (buf.length>262144) return;
+    me.romT.bytes+=buf.length-16;
+    if (me.romT.bytes>8*1024*1024) {romLeave(me,true);return;}
+    wsSendBinary(peer.ws, buf);return;}
+  if (me.mirrorRole!=='phone'||!me.mirror) return;
+  const peer=mirrorPeer(me);if(!peer) return;
+  if (type===1) {
+    if (buf.length>350000) return;
+    const now=Date.now();
+    if (now-me.mirror.lastFrameAt<25) return;
+    if (peer.ws.writableLength>262144) return; // descarta quadro velho
+    me.mirror.lastFrameAt=now;
+  } else if (type===2) {
+    if (buf.length>40000||peer.ws.writableLength>131072) return;
+  } else return;
+  if (peer.mirrorV2) {wsSendBinary(peer.ws, buf);return;}
+  // TV antiga: converte pra JSON/base64
+  const seq=buf.readUInt32BE(1),ts=buf.readUInt32BE(5),
+        w=buf.readUInt16BE(9),h=buf.readUInt16BE(11),rate=buf.readUInt16BE(13);
+  const data=buf.slice(16).toString('base64');
+  if (type===1) wsSend(peer.ws,{t:'mirrorFrame',data,w,h,seq,ts});
+  else wsSend(peer.ws,{t:'mirrorAudio',rate:rate||22050,data});
+}
+function handleRom(me, msg){
+  if (msg.t === 'romCreate') { // TV: gera código e espera a ROM
+    romLeave(me,true);
+    let code=genCode();while(romTransfers.has(code))code=genCode();
+    const t={code,tv:me,phone:null,bytes:0};
+    romTransfers.set(code,t);me.romT=t;me.romRole='tv';
+    wsSend(me.ws,{t:'romCode',code});return;}
+  if (msg.t === 'romJoin') { // celular: entra com o código da TV
+    romLeave(me,true);
+    const code=String(msg.code||'').toUpperCase().trim();
+    const t=romTransfers.get(code);
+    if (!t||!t.tv){wsSend(me.ws,{t:'romBad'});return;}
+    if (t.phone&&t.phone!==me) romLeave(t.phone,true);
+    t.phone=me;me.romT=t;me.romRole='phone';t.bytes=0;
+    wsSend(me.ws,{t:'romJoined',code:t.code});
+    wsSend(t.tv.ws,{t:'romPeer'});return;}
+  const peer=romPeer(me);
+  if (!me.romT) return;
+  if (msg.t === 'romStop') {
+    if (peer) wsSend(peer.ws,{t:'romStopped'});
+    romLeave(me,false);return;}
+  if (!peer) return;
+  if (msg.t === 'romMeta' && me.romRole==='phone') {
+    const size=msg.size|0;
+    if (size<=0||size>8*1024*1024) return;
+    wsSend(peer.ws,{t:'romMeta',name:String(msg.name||'rom.smc').slice(0,80),size});
+    return;}
+  if (msg.t === 'romAck' && me.romRole==='tv') {
+    wsSend(peer.ws,{t:'romAck',got:msg.got|0});return;}
+  if (msg.t === 'romDone' && me.romRole==='phone') {
+    wsSend(peer.ws,{t:'romDone'});return;}
 }
 server.listen(PORT, () => {
   if (PRIVATE) {

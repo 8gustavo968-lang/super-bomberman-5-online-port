@@ -178,8 +178,9 @@ body.light #chatPanel{background:#111}
     <p class="small" id="perfStatus">Detectando aparelho…</p>
     <p class="small">Ligado: sem filtro na tela, jogo no máximo 1280×720 e HUD mínima — pra tablet/TV fraca rodar liso. Aparelho forte mantém o visual HD.</p>
     <h3>🎨 Gráfico (4K leve)</h3><div class="row" id="filters">
-      <button data-f="hd">✨ HD cores vivas</button><button data-f="sharp">🔲 Nítido</button>
-      <button data-f="crt">📺 CRT</button><button data-f="none">Sem filtro</button></div>
+      <button data-f="none">🚫 Desligado</button><button data-f="suave">🌫️ Suave</button>
+      <button data-f="sharp">🔲 Nítido</button><button data-f="cores">🎨 Cores leves</button>
+      <button data-f="crt">📺 CRT leve</button><button data-f="hd">✨ HD (aparelho forte)</button></div>
     <h3>📺 Proporção da tela do jogo</h3><div class="row" id="aspects">
       <button data-a="fit">Encaixar inteiro</button><button data-a="4:3">Original 4:3</button><button data-a="16:9">16:9</button>
       <button data-a="stretch">Esticar tudo</button><button data-a="full">Tela cheia</button></div>
@@ -233,7 +234,7 @@ body.light #chatPanel{background:#111}
   }catch(e){}
   ['AudioContext','webkitAudioContext'].forEach(name=>{
     const Orig=window[name];if(!Orig||Orig.__bm5Tap)return;
-    function Wrapped(){const ac=new Orig(...arguments);tapFor(ac);return ac}
+    function Wrapped(){let ac;try{ac=new Orig({latencyHint:'interactive'})}catch(e){ac=new Orig(...arguments)}tapFor(ac);return ac}
     Wrapped.prototype=Orig.prototype;Wrapped.__bm5Tap=true;
     try{window[name]=Wrapped}catch(e){}});
   window.__bm5AudioTap={taps,
@@ -272,7 +273,7 @@ function gpuRenderer(){try{const c=document.createElement('canvas');
   return String(r||'')}catch(e){return ''}}
 function detectTV(){const ua=navigator.userAgent||'';
   if(/[?&]tv=1\b/.test(location.search))return true;
-  if(/smart-?tv|leanback|tizen|webos|android tv|googletv|google tv|appletv|hbbtv|viera|netcast|bravia|crkey/i.test(ua))return true;
+  if(/smart-?tv|leanback|tizen|webos|android tv|googletv|google tv|appletv|hbbtv|viera|netcast|bravia|crkey|silk|aft[a-z]|fire ?tv/i.test(ua))return true;
   const noTouch=!('ontouchstart'in window)&&!(navigator.maxTouchPoints>0);
   const big=Math.max(screen.width,screen.height)>=1280&&Math.min(screen.width,screen.height)>=720;
   const desktop=/windows|macintosh|x11|linux x86_64|cros/i.test(ua); // PC forte não é TV
@@ -498,12 +499,13 @@ function idbRom(mode,val){return new Promise(res=>{
   try{const rq=indexedDB.open('bm5-privado',1);
     rq.onupgradeneeded=()=>rq.result.createObjectStore('rom');
     rq.onerror=()=>res(null);
-    rq.onsuccess=()=>{try{const tx=rq.result.transaction('rom',mode==='put'?'readwrite':'readonly');
+    rq.onsuccess=()=>{try{const tx=rq.result.transaction('rom',mode==='get'?'readonly':'readwrite');
       const st=tx.objectStore('rom');
-      const op=mode==='put'?st.put(val,'atual'):st.get('atual');
+      const op=mode==='put'?st.put(val,'atual'):mode==='del'?st.delete('atual'):st.get('atual');
       op.onsuccess=()=>res(op.result||null);op.onerror=()=>res(null)}
       catch(e){res(null)}}}catch(e){res(null)}})}
 function privRomReady(blob,name,origem){
+  window.__bm5RomBlob=blob;
   if(romUrl)URL.revokeObjectURL(romUrl);
   romUrl=URL.createObjectURL(blob);romName=name||'ROM';
   $('#romPick').style.display='none';
@@ -555,13 +557,49 @@ if(PRIV){ // mesmo jogo/online; ROM: servidor -> navegador guardado -> botão gr
   trocar.innerHTML='<a style="color:#9ad" href="'+PRIV.uploadUrl+'">Enviar outra ROM pro servidor</a>';
   $('#menuScreen .card').appendChild(trocar);
 }
+/* 💾 ROM salva no aparelho (site público E página privada): envia uma vez,
+   fica guardada no navegador (IndexedDB) e nas próximas aberturas joga
+   offline direto, sem enviar de novo. Trocar/apagar quando quiser. */
+(function romSavedUI(){
+  const row=document.createElement('div');row.className='row';row.id='romSavedRow';
+  row.style.display='none';
+  row.innerHTML='<button id="btnRomSwap">🔄 Trocar a ROM salva</button> '+
+    '<button id="btnRomDelete">🗑️ Apagar a ROM salva</button>';
+  $('#romStatus').insertAdjacentElement('afterend',row);
+  $('#btnRomSwap').onclick=()=>$('#romFile').click();
+  $('#btnRomDelete').onclick=async()=>{
+    await idbRom('del');window.__bm5RomBlob=null;
+    if(romUrl)URL.revokeObjectURL(romUrl);romUrl=null;romName='';
+    row.style.display='none';$('#romPick').style.display='block';
+    $('#romLabel').textContent='Escolher minha ROM (.smc, .sfc ou .zip)';
+    $('#romStatus').textContent='🗑️ ROM salva apagada. Escolha outra pra jogar.';
+    if(PRIV)fetch('/privado/apagar',{method:'POST',credentials:'same-origin'}).catch(()=>{});
+    toast('ROM salva apagada 🗑️');};
+})();
+function romSavedShow(name){
+  const row=$('#romSavedRow');if(row)row.style.display='';}
+if(!PRIV){ // público: carrega a ROM guardada, se houver
+  $('#romStatus').textContent='⏳ Procurando ROM guardada neste aparelho…';
+  idbRom('get').then(saved=>{
+    if(saved&&saved.blob&&!romUrl){
+      privRomReady(saved.blob,saved.name,' (guardada neste aparelho 💾)');
+      romSavedShow(saved.name);
+      $('#romStatus').innerHTML+='<br>🎮 MODO OFFLINE abre direto, sem enviar de novo.';
+      if(perf.isTV)focusEl($('#btnOffline'));
+    }else if(!romUrl)
+      $('#romStatus').textContent='⚠️ Escolha a ROM primeiro — ela fica guardada aqui pra próxima vez.';
+  });
+}
+/* cache offline da página+emulador (depois da 1ª abertura com internet) */
+if('serviceWorker'in navigator&&/^https?:$/.test(location.protocol)){
+  navigator.serviceWorker.register(PRIV?'/privado/sw.js':'sw.js').catch(()=>{});}
 $('#romFile').addEventListener('change',e=>{const f=e.target.files[0];if(!f)return;
   if(romUrl)URL.revokeObjectURL(romUrl);
-  romUrl=URL.createObjectURL(f);romName=f.name;
-  if(PRIV){idbRom('put',{blob:f,name:f.name,at:Date.now()});privPostRom(f,f.name);
-    $('#romPick').style.display='none'}
+  romUrl=URL.createObjectURL(f);romName=f.name;window.__bm5RomBlob=f;
+  idbRom('put',{blob:f,name:f.name,at:Date.now()});romSavedShow(f.name);
+  if(PRIV){privPostRom(f,f.name);$('#romPick').style.display='none'}
   $('#romLabel').textContent='✅ '+f.name;
-  $('#romStatus').innerHTML='ROM pronta! 🎉 Ela fica só no seu aparelho. Agora escolha o modo:';
+  $('#romStatus').innerHTML='ROM pronta e <b>guardada neste aparelho</b> 💾 Na próxima vez abre direto. Escolha o modo:';
   toast('ROM carregada: '+f.name);
   if(mode==='online'&&net.code){$('#menuScreen').style.display='none';
     $('#onlineScreen').style.display='grid';focusEl($('#btnPlayOnline'))}});
@@ -919,24 +957,28 @@ $('#btnDub').onclick=()=>{dubOn=!dubOn;dubExplicit=true;store.set('dub',dubOn);p
 $$('[data-say]').forEach(b=>b.onclick=()=>announce(b.dataset.say));
 paintDub();window.__dubReady=true;
 /* ---------- gráfico / proporção ---------- */
+/* Filtros BARATOS: suave/nítido só mudam a escala (custo zero), CRT leve é
+   só a camada de scanlines. Cores/HD usam filtro CSS no canvas — pesado em
+   GPU fraca, então no modo leve eles viram "desligado" com aviso. */
 function applyFilter(f,silent){if(!silent)store.set('filter',f);
   $$('#filters button').forEach(b=>b.classList.toggle('on',b.dataset.f===f));
   const c=$('#game canvas');
-  $('#crt').style.display=(!perf.light&&f==='crt')?'block':'none';
-  if(perf.light&&!silent&&f!=='none')
-    toast('⚡ Modo leve ligado: sem filtro pra rodar liso (desliga em ⚙️ Ajustes)');
+  $('#crt').style.display=f==='crt'?'block':'none';
+  if(perf.light&&!silent&&(f==='hd'||f==='cores'))
+    toast('⚡ Modo leve: filtro de cor desligado pra rodar liso — Suave/Nítido/CRT leve funcionam');
   if(!c)return;
-  if(perf.light){c.style.filter='none';c.style.imageRendering='pixelated';return}
-  c.style.imageRendering=f==='sharp'?'pixelated':'auto';
-  c.style.filter=f==='hd'?'saturate(1.35) contrast(1.12) brightness(1.05)':
-                 f==='crt'?'saturate(1.15) contrast(1.08)':'none';}
+  c.style.imageRendering=(f==='sharp'||f==='none')?'pixelated':'auto';
+  c.style.filter=perf.light?'none':
+    f==='hd'?'saturate(1.35) contrast(1.12) brightness(1.05)':
+    f==='cores'?'saturate(1.18) contrast(1.05)':
+    f==='crt'?'saturate(1.08)':'none';}
 function applyAspect(a){
   if(a!=='fit'&&a!=='4:3'&&a!=='16:9'&&a!=='stretch'&&a!=='full')a='fit';
   store.set('aspect',a);
   $$('#aspects button').forEach(b=>b.classList.toggle('on',b.dataset.a===a));
   const wrap=$('#gameWrap'),stage=$('#stage');
   let W=stage.clientWidth,H=stage.clientHeight;
-  if(perf.light){W=Math.min(W,1280);H=Math.min(H,720)} // teto 1280x720 no leve
+  if(perf.light){W=Math.min(W,960);H=Math.min(H,540)} // teto 960x540 no leve: menos GPU, TV amplia
   let w,h;
   if(a==='stretch'||a==='full'){w=W;h=H}               // tela toda, sem cortar nada
   else if(a==='16:9'){w=Math.min(W,H*16/9);h=w*9/16}   // caixa 16:9 inteira na tela
@@ -1172,11 +1214,32 @@ if(perf.isTV)focusEl(PRIV&&PRIV.romUrl?$('#btnOnline'):$('#romPick'));
    segurar Voltar na TV (ou o botão Parar) encerra dos dois lados. */
 const mirror={role:null,ws:null,pc:null,code:null,active:false,receiving:false,
   sending:false,fallback:false,frames:0,lastFrameAt:0,mask:0,appliedMask:0,
-  stream:null,frameTimer:null,ackWait:0,quality:.55,fps:15,reconnectT:null,
+  stream:null,frameTimer:null,ackWait:0,quality:.52,fps:30,reconnectT:null,
   wantReconnect:false,backHeldAt:0,capRetryT:null,
   audioChunks:0,audioSamples:0,audioPlayed:0,audioPeak:0,audioSent:0,
   audioOn:false,audioCtx:null,audioGain:null,audioNext:0,audioRetryT:null,
-  capProc:null,capZero:null,capTap:null,capBuf:[],capRate:22050};
+  capProc:null,capZero:null,capTap:null,capBuf:[],capRate:22050,
+  /* v2.6 baixa latência: binário, descarte de quadro velho, adaptativo */
+  mode:(()=>{try{return localStorage.getItem('bm5_mirror_mode')||'speed'}catch(e){return 'speed'}})(),
+  ladder:2,seq:0,inFlight:{},rttEma:0,goodAcks:0,droppedQueue:0,droppedStale:0,
+  audioDropped:0,serverV2:false,path:'',peerRtt:0,decodeBusy:false,pendingFrame:null,
+  lastSeq:0,frameUrl:null,statsTimer:null,bitrate:800000,encBusy:false,
+  hudFrames:0,hudAt:0,tvFps:0};
+const MIRROR_LADDER=[{w:768,q:.68},{w:640,q:.6},{w:512,q:.52},{w:384,q:.46},{w:320,q:.4},{w:256,q:.34}];
+function mirrorProfile(){return mirror.mode==='quality'?
+  {start:0,fps:30,bitrate:2000000,audioBuf:.14,jitter:.08}:
+  {start:2,fps:30,bitrate:800000,audioBuf:.07,jitter:0}}
+function mirrorPaintMode(){
+  const a=$('#btnMirrorSpeed'),b=$('#btnMirrorQuality');
+  if(a)a.style.outline=mirror.mode==='speed'?'4px solid #ffd23f':'';
+  if(b)b.style.outline=mirror.mode==='quality'?'4px solid #ffd23f':'';}
+function mirrorSetMode(m,fromPeer){
+  if(m!=='speed'&&m!=='quality')return;
+  mirror.mode=m;try{localStorage.setItem('bm5_mirror_mode',m)}catch(e){}
+  const p=mirrorProfile();mirror.ladder=p.start;mirror.fps=p.fps;
+  mirror.bitrate=p.bitrate;mirrorPaintMode();mirrorApplySenderParams();
+  if(!fromPeer)mirrorSend({t:'mirrorPref',mode:m});
+  toast(m==='speed'?'⚡ Modo TV: priorizar velocidade':'🎨 Modo TV: priorizar qualidade');}
 function mirrorServerBase(){
   try{
     if(window.__BM5_PRIVATE__)return location.origin;
@@ -1212,6 +1275,9 @@ const mirrorScreen=mirrorEl(`<div class="screen" id="mirrorScreen" style="displa
    <button id="btnMirrorJoin" style="font-size:19px;padding:12px 20px">📺 Enviar</button></div>
    <p class="small" id="mirrorPhoneStatus">Abre o jogo primeiro (offline ou online), depois envia. 🎮</p>
   </div>
+  <div class="row" style="display:flex;gap:8px">
+   <button class="big" id="btnMirrorSpeed" style="flex:1">⚡ Priorizar velocidade<br><span class="small">menos delay (recomendado)</span></button>
+   <button class="big" id="btnMirrorQuality" style="flex:1">🎨 Priorizar qualidade<br><span class="small">imagem mais bonita</span></button></div>
   <button class="big" id="btnMirrorMap">🎮 Mapear teclas<br><span class="small">setas + OK + Voltar já vêm prontos — ou grava do teu jeito</span></button>
   <button class="big" id="btnMirrorStop" style="display:none">⏹️ Parar o espelho</button>
   <button class="big" id="btnMirrorClose">⬅️ Voltar</button>
@@ -1296,7 +1362,7 @@ function mirrorStartAudioCapture(){
     return}
   try{
     const ac=tap.ac;if(ac.resume)ac.resume().catch(()=>{});
-    const proc=ac.createScriptProcessor(4096,2,1);
+    const proc=ac.createScriptProcessor(2048,2,1);
     const zero=ac.createGain();zero.gain.value=0;
     mirror.capRate=mirrorLite()?16000:22050;mirror.capBuf=[];
     proc.onaudioprocess=e=>{
@@ -1308,12 +1374,13 @@ function mirrorStartAudioCapture(){
       for(let i=0;i<n;i++){const j=Math.floor(i*ratio);
         let v=(L[j]+R[j])/2;v=Math.max(-1,Math.min(1,v));
         mirror.capBuf.push(Math.round(v*32767))}
-      if(mirror.capBuf.length>=2048){
-        const chunk=mirror.capBuf.splice(0,mirror.capBuf.length);
-        if(mirror.ws&&mirror.ws.readyState===1&&mirror.ws.bufferedAmount<600000){
+      if(mirror.capBuf.length>=512){ // ~23ms: som sem atraso acumulado
+        const chunk=mirror.capBuf.splice(0,512);
+        if(mirror.ws&&mirror.ws.readyState===1&&mirror.ws.bufferedAmount<32768){
           const bytes=new Uint8Array(new Int16Array(chunk).buffer);
-          mirrorSend({t:'mirrorAudio',rate:mirror.capRate,data:mirrorB64(bytes)});
-          mirror.audioSent++;}}
+          mirrorSendMedia(2,bytes,{rate:mirror.capRate});
+          mirror.audioSent++;}
+        else mirror.audioDropped++;}
     };
     tap.gain.connect(proc);proc.connect(zero);zero.connect(ac.destination);
     mirror.capProc=proc;mirror.capZero=zero;mirror.capTap=tap;
@@ -1364,19 +1431,92 @@ function mirrorPlayAudio(m){
     mirror.audioSamples+=n;
     const src=ac.createBufferSource();src.buffer=buf;
     src.connect(mirror.audioGain);
-    const now=ac.currentTime;
-    if(mirror.audioNext<now+.06||mirror.audioNext>now+.9)mirror.audioNext=now+.12;
+    const now=ac.currentTime,target=mirrorProfile().audioBuf;
+    if(mirror.audioNext>now+target+.18){ // atrasou: descarta o velho, ressincroniza
+      mirror.audioDropped++;mirror.audioNext=now+target;return}
+    if(mirror.audioNext<now+.02)mirror.audioNext=now+target;
     src.onended=()=>{mirror.audioPlayed++};
     src.start(mirror.audioNext);mirror.audioNext+=buf.duration;
   }catch(e){}}
 function mirrorSend(o){if(mirror.ws&&mirror.ws.readyState===1)
   try{mirror.ws.send(JSON.stringify(o))}catch(e){}}
+/* mídia binária (sem base64/JSON: -33% de banda e menos CPU nos dois lados).
+   Cabeçalho 16 bytes: tipo, seq, ts, w, h, rate. Servidor antigo = JSON. */
+function mirrorSendMedia(type,bytes,meta){
+  if(!mirror.ws||mirror.ws.readyState!==1)return false;
+  meta=meta||{};
+  if(mirror.serverV2){
+    const buf=new ArrayBuffer(16+bytes.length),dv=new DataView(buf);
+    dv.setUint8(0,type);dv.setUint32(1,meta.seq||0);dv.setUint32(5,meta.ts||0);
+    dv.setUint16(9,meta.w||0);dv.setUint16(11,meta.h||0);dv.setUint16(13,meta.rate||0);
+    new Uint8Array(buf,16).set(bytes);
+    try{mirror.ws.send(buf);return true}catch(e){return false}}
+  if(type===1)mirrorSend({t:'mirrorFrame',data:mirrorB64(bytes),w:meta.w,h:meta.h,
+    seq:meta.seq,ts:meta.ts});
+  else mirrorSend({t:'mirrorAudio',rate:meta.rate,data:mirrorB64(bytes)});
+  return true}
+function mirrorOnBinary(buf){
+  const dv=new DataView(buf),type=dv.getUint8(0);
+  const seq=dv.getUint32(1),ts=dv.getUint32(5),w=dv.getUint16(9),
+        h=dv.getUint16(11),rate=dv.getUint16(13);
+  const bytes=new Uint8Array(buf,16);
+  if(type===1&&mirror.role==='tv')
+    mirrorShowFrame(new Blob([bytes],{type:'image/jpeg'}),seq,ts);
+  else if(type===2&&mirror.role==='tv')
+    mirrorPlayAudio({rate,data:mirrorB64(bytes)});}
+/* TV: só o quadro mais novo — decodificando, o pendente é substituído */
+function mirrorShowFrame(blob,seq,ts){
+  if(seq&&seq<=mirror.lastSeq){mirror.droppedStale++;return}
+  if(mirror.decodeBusy){
+    if(mirror.pendingFrame)mirror.droppedStale++;
+    mirror.pendingFrame={blob,seq,ts};return}
+  mirror.decodeBusy=true;
+  const img=$('#mirrorImg'),url=URL.createObjectURL(blob);
+  const done=ok=>{
+    if(ok){if(mirror.frameUrl)URL.revokeObjectURL(mirror.frameUrl);
+      mirror.frameUrl=url;img.style.display='block';
+      $('#mirrorVideo').style.display='none';mirrorStage.style.display='block';
+      if(!mirror.receiving){mirror.receiving=true;closeMirrorScreen();
+        mirrorEnsureTvAudio();mirrorStatus('Espelhando do celular 🎉')}
+      mirror.frames++;mirror.lastFrameAt=Date.now();
+      if(seq)mirror.lastSeq=seq;
+      requestAnimationFrame(()=>mirrorSend({t:'mirrorAck',seq,ts}));}
+    else URL.revokeObjectURL(url);
+    mirror.decodeBusy=false;
+    const p=mirror.pendingFrame;mirror.pendingFrame=null;
+    if(p)mirrorShowFrame(p.blob,p.seq,p.ts);};
+  img.onload=()=>done(true);img.onerror=()=>done(false);
+  img.src=url;}
+function mirrorFluidez(){
+  const rtt=mirror.role==='tv'?mirror.peerRtt:mirror.rttEma;
+  const fps=mirror.tvFps;
+  if(rtt&&rtt<160&&fps>=18)return['🟢','boa'];
+  if(rtt&&rtt<340&&fps>=10)return['🟡','média'];
+  if(!rtt&&fps>=18)return['🟢','boa'];
+  return['🔴','fraca']}
+function mirrorHudUpdate(){
+  if(!mirror.receiving||mirror.role!=='tv')return;
+  const now=Date.now();
+  if(mirror.hudAt)mirror.tvFps=Math.round(
+    (mirror.frames-mirror.hudFrames)*1000/Math.max(1,now-mirror.hudAt));
+  mirror.hudFrames=mirror.frames;mirror.hudAt=now;
+  const[dot,label]=mirrorFluidez();
+  const path=mirror.path==='host'?'direto no Wi-Fi 🏠':
+    mirror.path==='relay'?'via servidor':mirror.path?'via internet':'';
+  const ms=mirror.peerRtt?' • ~'+Math.round(mirror.peerRtt)+'ms':'';
+  const h=$('#mirrorHud');
+  if(h)h.textContent='📺 '+dot+' fluidez '+label+(path?' • '+path:'')+ms+
+    ' • '+mirrorSoundLabel()+' — setas + OK (bomba) + Voltar (B) • segure Voltar pra sair';}
+setInterval(mirrorHudUpdate,1000);
 async function mirrorConnect(onOpen){
   const base=mirrorServerBase();
   try{await fetch(base+'/healthz',{cache:'no-store'})}catch(e){} // acorda o Render
   const ws=new WebSocket(base.replace(/^http/i,'ws'));mirror.ws=ws;
+  ws.binaryType='arraybuffer';
   ws.onopen=()=>{if(mirror.ws===ws)onOpen()};
-  ws.onmessage=e=>{let m;try{m=JSON.parse(e.data)}catch(x){return}
+  ws.onmessage=e=>{
+    if(e.data instanceof ArrayBuffer){mirrorOnBinary(e.data);return}
+    let m;try{m=JSON.parse(e.data)}catch(x){return}
     mirrorOnMsg(m)};
   ws.onclose=()=>{if(mirror.ws!==ws)return;mirror.ws=null;
     if(mirror.active&&mirror.wantReconnect){
@@ -1389,18 +1529,59 @@ function mirrorStart(role,reconnect){
   mirrorShow(role==='tv'?'mirrorTV':'mirrorPhone');
   mirrorStatus(reconnect?'Reconectando… 🔄':'Conectando no servidor… ⏳');
   mirrorConnect(()=>{
-    if(role==='tv')mirrorSend({t:'mirrorCreate',code:mirror.code||undefined});
-    else mirrorSend({t:'mirrorJoin',code:mirror.code});});}
+    if(role==='tv')mirrorSend({t:'mirrorCreate',code:mirror.code||undefined,v:2,mode:mirror.mode});
+    else mirrorSend({t:'mirrorJoin',code:mirror.code,v:2,mode:mirror.mode});});}
+function mirrorApplySenderParams(){
+  if(!mirror.pc||mirror.role!=='phone')return;
+  try{const canvas=document.querySelector('#game canvas');
+    const target=MIRROR_LADDER[mirror.ladder].w;
+    mirror.pc.getSenders().forEach(sd=>{
+      if(!sd.track||sd.track.kind!=='video')return;
+      const p=sd.getParameters();if(!p.encodings||!p.encodings.length)p.encodings=[{}];
+      p.encodings[0].maxBitrate=mirror.bitrate;
+      p.encodings[0].maxFramerate=30;
+      p.encodings[0].scaleResolutionDownBy=canvas?
+        Math.max(1,canvas.width/target):1;
+      p.degradationPreference='maintain-framerate';
+      sd.setParameters(p).catch(()=>{});});}catch(e){}}
+function mirrorStatsLoop(){
+  clearInterval(mirror.statsTimer);
+  mirror.statsTimer=setInterval(async()=>{
+    if(!mirror.pc||!mirror.active)return;
+    try{const st=await mirror.pc.getStats();let pair=null,cands={};
+      st.forEach(r=>{if(r.type==='local-candidate'||r.type==='remote-candidate')
+          cands[r.id]=r;
+        if(r.type==='candidate-pair'&&(r.selected||r.state==='succeeded')&&r.nominated)pair=r});
+      if(pair){const lc=cands[pair.localCandidateId]||{},rc=cands[pair.remoteCandidateId]||{};
+        mirror.path=(lc.candidateType==='host'&&rc.candidateType==='host')?'host':
+          (lc.candidateType==='relay'||rc.candidateType==='relay')?'relay':'srflx';
+        if(pair.currentRoundTripTime!=null){
+          mirror.rttEma=mirror.rttEma?mirror.rttEma*.7+pair.currentRoundTripTime*1000*.3:
+            pair.currentRoundTripTime*1000;}}
+      let jitter=0,lost=0,recv=0;
+      st.forEach(r=>{if(r.type==='inbound-rtp'&&r.kind==='video'){
+        jitter=(r.jitter||0)*1000;lost=r.packetsLost||0;recv=r.packetsReceived||0}});
+      if(mirror.role==='phone'){
+        if(mirror.rttEma>300)mirror.bitrate=Math.max(300000,mirror.bitrate*.7);
+        else if(mirror.rttEma&&mirror.rttEma<140)
+          mirror.bitrate=Math.min(mirrorProfile().bitrate,mirror.bitrate*1.15);
+        mirrorApplySenderParams();
+        mirrorSend({t:'mirrorStat',rtt:Math.round(mirror.rttEma),path:mirror.path});}
+      else if(jitter>40||(recv>100&&lost/(lost+recv)>.05))
+        mirrorSend({t:'mirrorStat',jitter:Math.round(jitter),path:mirror.path});
+    }catch(e){}},1000);}
 function mirrorNewPC(){
   mirrorClosePC();
   const pc=new RTCPeerConnection({iceServers:[
-    {urls:'stun:stun.l.google.com:19302'},{urls:'stun:stun1.l.google.com:19302'}]});
+    {urls:'stun:stun.l.google.com:19302'},{urls:'stun:stun1.l.google.com:19302'}],
+    iceCandidatePoolSize:2,bundlePolicy:'max-bundle',rtcpMuxPolicy:'require'});
   mirror.pc=pc;
   pc.onicecandidate=e=>{if(e.candidate)
     mirrorSend({t:'mirrorSignal',data:{ice:e.candidate.toJSON()}})};
   pc.onconnectionstatechange=()=>{
     if(pc.connectionState==='connected'){mirror.fallback=false;
-      mirrorStopFrames();mirrorStatus(mirror.role==='tv'?
+      mirrorStopFrames();mirrorStatsLoop();mirrorApplySenderParams();
+      mirrorStatus(mirror.role==='tv'?
         'Espelhando do celular 🎉':'Enviando pra TV 🎉')}
     if(['failed','disconnected'].includes(pc.connectionState)&&
         mirror.role==='phone'&&mirror.active){
@@ -1412,18 +1593,27 @@ async function mirrorPhoneOffer(){
   const canvas=document.querySelector('#game canvas');
   if(!canvas||!canvas.captureStream){mirrorStartFrames();mirrorStartAudioCapture();return}
   try{
-    const stream=canvas.captureStream(mirrorLite()?20:30);
+    const stream=canvas.captureStream(30);
     try{const tap=window.__bm5AudioTap&&__bm5AudioTap.best();
       if(tap&&tap.dest)tap.dest.stream.getAudioTracks()
         .forEach(t=>stream.addTrack(t));}catch(x){}
     mirrorStartAudioCapture();
     mirror.stream=stream;
     const pc=mirrorNewPC();
-    stream.getTracks().forEach(t=>pc.addTrack(t,stream));
+    stream.getTracks().forEach(t=>{t.contentHint='motion';pc.addTrack(t,stream)});
+    try{const tr=pc.getTransceivers().find(t=>t.sender.track&&
+        t.sender.track.kind==='video');
+      if(tr&&tr.setCodecPreferences&&window.RTCRtpReceiver){
+        const codecs=RTCRtpReceiver.getCapabilities('video').codecs;
+        const pref=[...codecs.filter(c=>/h264/i.test(c.mimeType)),
+                    ...codecs.filter(c=>/vp8/i.test(c.mimeType)),
+                    ...codecs.filter(c=>!/h264|vp8/i.test(c.mimeType))];
+        if(pref.length)tr.setCodecPreferences(pref);}}catch(e){}
+    mirrorApplySenderParams();
     const offer=await pc.createOffer();await pc.setLocalDescription(offer);
     mirrorSend({t:'mirrorSignal',data:{sdp:pc.localDescription}});
     setTimeout(()=>{if(mirror.active&&mirror.role==='phone'&&
-      (!mirror.pc||mirror.pc.connectionState!=='connected'))mirrorStartFrames()},6000);
+      (!mirror.pc||mirror.pc.connectionState!=='connected'))mirrorStartFrames()},3000);
   }catch(e){mirrorStartFrames()}}
 function mirrorStartFrames(){
   if(mirror.role!=='phone'||mirror.frameTimer)return;
@@ -1433,19 +1623,31 @@ function mirrorStartFrames(){
     mirror.frameTimer=null;
     if(!mirror.active||mirror.role!=='phone')return;
     const canvas=document.querySelector('#game canvas');
-    if(canvas&&mirror.ws&&mirror.ws.readyState===1&&
-        mirror.ws.bufferedAmount<400000){
-      const lite=mirrorLite();
-      const W=lite?512:768,H=Math.round(W*7/8);
-      off.width=W;off.height=H;
-      try{off.getContext('2d').drawImage(canvas,0,0,W,H);
-        mirror.ackWait=Date.now();
-        off.toBlob(b=>{if(!b)return;
-          const r=new FileReader();
-          r.onload=()=>{const s=String(r.result);
-            mirrorSend({t:'mirrorFrame',data:s.slice(s.indexOf(',')+1),w:W,h:H})};
-          r.readAsDataURL(b)},'image/jpeg',mirror.quality);
-      }catch(e){}
+    const maxInFlight=mirror.mode==='quality'?3:2;
+    const now=Date.now();
+    for(const k in mirror.inFlight)
+      if(now-mirror.inFlight[k]>1500)delete mirror.inFlight[k];
+    if(canvas&&mirror.ws&&mirror.ws.readyState===1){
+      if(mirror.encBusy||Object.keys(mirror.inFlight).length>=maxInFlight||
+         mirror.ws.bufferedAmount>49152){
+        mirror.droppedQueue++; // quadro velho não entra na fila: sempre o novo
+      }else{
+        const stepCfg=MIRROR_LADDER[mirror.ladder];
+        const W=stepCfg.w,H=Math.round(W*7/8);
+        if(off.width!==W){off.width=W;off.height=H}
+        try{const g=off.getContext('2d');g.imageSmoothingEnabled=false;
+          g.drawImage(canvas,0,0,W,H);
+          mirror.encBusy=true;const ts=Date.now(),seq=++mirror.seq;
+          off.toBlob(b=>{mirror.encBusy=false;if(!b)return;
+            if(Date.now()-ts>300){mirror.droppedQueue++;return} // já nasceu velho
+            b.arrayBuffer().then(ab=>{
+              if(mirror.ws&&mirror.ws.bufferedAmount>49152){
+                mirror.droppedQueue++;return}
+              mirror.inFlight[seq]=ts;
+              mirrorSendMedia(1,new Uint8Array(ab),{seq,ts,w:W,h:H});});
+          },'image/jpeg',stepCfg.q);
+        }catch(e){mirror.encBusy=false}
+      }
     }
     mirror.frameTimer=setTimeout(step,Math.round(1000/mirror.fps));};
   step();}
@@ -1458,13 +1660,15 @@ function mirrorApplyMask(mask){
     if(down!==was&&typeof setLocal==='function')setLocal(player,id,down);}
   mirror.appliedMask=mask;}
 function mirrorOnMsg(m){
-  if(m.t==='mirrorCode'){mirror.code=m.code;
+  if(m.t==='mirrorCode'){mirror.code=m.code;mirror.serverV2=!!m.v;
     $('#mirrorCode').textContent=m.code;
     mirrorStatus('Esperando o celular conectar… 📱');return}
   if(m.t==='mirrorBad'){mirrorStatus('Código da TV não achado 😕 confere o código na TV e tenta de novo.');
     mirror.active=false;mirror.wantReconnect=false;mirrorShow('mirrorPhone');return}
   if(m.t==='mirrorPeer'){mirrorStatus('Celular conectou! Preparando a tela… 🎉');return}
-  if(m.t==='mirrorJoined'){mirror.sending=true;mirrorStartAudioCapture();
+  if(m.t==='mirrorJoined'){mirror.sending=true;mirror.serverV2=!!m.v;
+    if(m.mode)mirrorSetMode(m.mode,true);
+    mirrorStartAudioCapture();
     mirrorStatus('Conectado na TV! Enviando a tela… 📺');
     const tryCap=()=>{if(!mirror.active)return;
       if(document.querySelector('#game canvas'))mirrorPhoneOffer();
@@ -1475,7 +1679,12 @@ function mirrorOnMsg(m){
     (async()=>{try{
       if(m.data.sdp&&m.data.sdp.type==='offer'&&mirror.role==='tv'){
         const pc=mirrorNewPC();
-        pc.ontrack=e=>{const v=$('#mirrorVideo');
+        pc.ontrack=e=>{try{const rcv=pc.getReceivers().find(r=>r.track===e.track);
+            if(rcv){if('jitterBufferTarget'in rcv)
+                rcv.jitterBufferTarget=mirrorProfile().jitter*1000;
+              if('playoutDelayHint'in rcv)rcv.playoutDelayHint=mirrorProfile().jitter}}
+          catch(x){}
+          const v=$('#mirrorVideo');
           v.srcObject=e.streams[0];v.style.display='block';
           $('#mirrorImg').style.display='none';
           mirrorStage.style.display='block';mirror.receiving=true;
@@ -1497,20 +1706,33 @@ function mirrorOnMsg(m){
     return}
   if(m.t==='mirrorAudio'&&mirror.role==='tv'){mirrorPlayAudio(m);return}
   if(m.t==='mirrorFrame'&&mirror.role==='tv'){
-    const img=$('#mirrorImg');
-    img.src='data:image/jpeg;base64,'+m.data;
-    img.style.display='block';$('#mirrorVideo').style.display='none';
-    mirrorStage.style.display='block';
-    if(!mirror.receiving){mirror.receiving=true;closeMirrorScreen();
-      mirrorEnsureTvAudio();mirrorStatus('Espelhando do celular 🎉')}
-    mirror.frames++;mirror.lastFrameAt=Date.now();
-    mirrorSend({t:'mirrorAck'});return}
+    try{const bin=atob(m.data),bytes=new Uint8Array(bin.length);
+      for(let i=0;i<bin.length;i++)bytes[i]=bin.charCodeAt(i);
+      mirrorShowFrame(new Blob([bytes],{type:'image/jpeg'}),m.seq||0,m.ts||0);
+    }catch(e){}
+    return}
   if(m.t==='mirrorAck'&&mirror.role==='phone'){
-    const lat=Date.now()-(mirror.ackWait||Date.now());
-    if(lat>450){mirror.fps=Math.max(6,mirror.fps-3);
-      mirror.quality=Math.max(.35,mirror.quality-.08)}
-    else if(lat<160&&!mirrorLite()){mirror.fps=Math.min(24,mirror.fps+2);
-      mirror.quality=Math.min(.7,mirror.quality+.04)}
+    if(m.ts){const sentAt=mirror.inFlight[m.seq]||m.ts;
+      const rtt=Date.now()-sentAt;
+      mirror.rttEma=mirror.rttEma?mirror.rttEma*.65+rtt*.35:rtt;
+      if(m.seq)delete mirror.inFlight[m.seq];
+      // adaptativo: atrasou -> quadro menor/qualidade menor; folgado -> sobe
+      if(rtt>420&&mirror.ladder<MIRROR_LADDER.length-1){
+        mirror.ladder=Math.min(MIRROR_LADDER.length-1,mirror.ladder+2);
+        mirror.goodAcks=0}
+      else if(rtt>260&&mirror.ladder<MIRROR_LADDER.length-1){
+        mirror.ladder++;mirror.goodAcks=0}
+      else if(rtt<120){if(++mirror.goodAcks>=12&&
+          mirror.ladder>mirrorProfile().start){mirror.ladder--;mirror.goodAcks=0}}
+      else mirror.goodAcks=0;
+      mirrorSend({t:'mirrorStat',rtt:Math.round(mirror.rttEma),
+        path:mirror.path||'relay'});}
+    return}
+  if(m.t==='mirrorPref'){mirrorSetMode(m.mode,true);return}
+  if(m.t==='mirrorStat'){
+    if(mirror.role==='tv'){if(m.rtt)mirror.peerRtt=m.rtt;
+      if(m.path)mirror.path=m.path}
+    else if(m.jitter>40)mirror.bitrate=Math.max(300000,mirror.bitrate*.7);
     return}
   if(m.t==='mirrorInput'&&mirror.role==='phone'){
     if(Number.isInteger(m.mask))mirrorApplyMask(m.mask&0xfff);return}
@@ -1530,6 +1752,8 @@ function mirrorStop(remote){
   mirror.sending=false;mirror.fallback=false;mirror.mask=0;
   clearTimeout(mirror.reconnectT);clearTimeout(mirror.capRetryT);
   mirrorStopFrames();mirrorClosePC();mirrorStopAudioCapture();
+  clearInterval(mirror.statsTimer);mirror.inFlight={};mirror.pendingFrame=null;
+  mirror.decodeBusy=false;mirror.encBusy=false;mirror.rttEma=0;mirror.peerRtt=0;
   mirror.audioNext=0;mirrorUpdateSoundBtn();
   if(mirror.stream){mirror.stream.getTracks().forEach(t=>{try{t.stop()}catch(e){}});
     mirror.stream=null}
@@ -1541,6 +1765,9 @@ function mirrorStop(remote){
   if(remote)toast('📺 Espelho parado do outro lado');}
 $('#btnMirrorTV').onclick=()=>{mirrorEnsureTvAudio();mirrorStart('tv')};
 $('#btnMirrorMap').onclick=()=>openKeyMap();
+$('#btnMirrorSpeed').onclick=()=>mirrorSetMode('speed');
+$('#btnMirrorQuality').onclick=()=>mirrorSetMode('quality');
+mirrorPaintMode();
 $('#btnMirrorMapStage').onclick=()=>openKeyMap();
 $('#btnMirrorSound').onclick=()=>{mirrorEnsureTvAudio();
   const v=$('#mirrorVideo');if(v&&mirror.audioChunks===0)v.muted=false;
@@ -1616,6 +1843,178 @@ window.__bm5Mirror={mirror,openMirror,mirrorStart,mirrorStop,mirrorStartFrames,
   get audioOn(){return mirror.audioOn},
   get receiving(){return mirror.receiving},get sending(){return mirror.sending},
   get code(){return mirror.code},get frames(){return mirror.frames}};
+
+
+/* ================= 📤 ROM DO CELULAR PRA TV (offline) =================
+   Na TV (modo offline): "Receber ROM do celular" mostra um código.
+   No celular (APK/site com a ROM): "Enviar ROM pra TV" + código.
+   O arquivo vai em pedaços confirmados pelo servidor (só repassa,
+   nada guardado lá), a TV salva no navegador e já abre o jogo offline. */
+const romT={ws:null,role:null,code:null,chunks:[],got:0,size:0,name:'',
+  sending:false,ackWait:null,state:'idle'};
+function romTEl(html){const d=document.createElement('div');d.innerHTML=html;
+  return d.firstElementChild}
+const romTScreen=romTEl(`<div class="screen" id="romTScreen" style="display:none;z-index:41">
+ <div class="card">
+  <h1>📤 ROM do celular pra TV</h1>
+  <div id="romTHome">
+   <button class="big" id="btnRomTTV">📺 SOU A TV — receber a ROM<br>
+   <span class="small">mostra um código; a ROM fica salva aqui e joga offline</span></button>
+   <button class="big" id="btnRomTPhone">📱 ENVIAR ROM PRA TV<br>
+   <span class="small">este aparelho tem a ROM — digito o código da TV</span></button>
+  </div>
+  <div id="romTTV" style="display:none">
+   <p>📱 No celular, toca em <b>📤 Enviar ROM pra TV</b> e digita este código:</p>
+   <div id="romTCode" style="font-size:72px;font-weight:800;letter-spacing:12px;color:#ffd23f">------</div>
+   <p class="small" id="romTTVStatus">Conectando no servidor… ⏳</p>
+  </div>
+  <div id="romTPhone" style="display:none">
+   <p>Digite o <b>código da TV</b> (6 letras/números):</p>
+   <div class="row"><input id="romTJoinCode" maxlength="6" placeholder="CÓDIGO DA TV (6)"
+     style="width:220px;text-transform:uppercase;letter-spacing:4px;font-size:22px;text-align:center">
+   <button id="btnRomTJoin" style="font-size:19px;padding:12px 20px">📤 Enviar a ROM</button></div>
+   <p class="small" id="romTPhoneStatus">A ROM deste aparelho vai pra TV e fica salva nela. 💾</p>
+  </div>
+  <button class="big" id="btnRomTClose">⬅️ Voltar</button>
+ </div></div>`);
+document.body.appendChild(romTScreen);
+function romTStatus(t){const s=romT.role==='tv'?$('#romTTVStatus'):$('#romTPhoneStatus');
+  if(s)s.textContent=t}
+function romTShow(part){['romTHome','romTTV','romTPhone'].forEach(id=>{
+  document.getElementById(id).style.display=id===part?'':'none'})}
+function openRomT(){romTScreen.style.display='grid';romTShow('romTHome');
+  const f=romTScreen.querySelector('#romTHome .big');
+  if(f)try{f.focus()}catch(e){}}
+(function romTButtons(){
+  const card=$('#menuScreen .card');if(!card)return;
+  const b=romTEl(`<button class="big" id="btnRomTransfer">📤 ROM DO CELULAR PRA TV<br>
+    <span class="small">TV sem ROM? o celular envia, fica salva nela e joga offline</span></button>`);
+  const off=$('#btnOffline');
+  if(off)off.insertAdjacentElement('afterend',b);else card.appendChild(b);
+  b.onclick=openRomT;
+})();
+async function romTGetBlob(){
+  if(window.__bm5RomBlob)return{blob:window.__bm5RomBlob,
+    name:window.__bm5RomBlob.name||romName||'rom.smc'};
+  if(typeof idbRom==='function'){const saved=await idbRom('get');
+    if(saved&&saved.blob)return{blob:saved.blob,name:saved.name||'rom.smc'}}
+  try{const r=await fetch('rom.smc'); // APK: ROM do próprio app
+    if(r.ok){const b=await r.blob();if(b.size>100000)
+      return{blob:b,name:'Super Bomberman 5.smc'}}}catch(e){}
+  return null}
+function romTSaveLocal(blob,name){
+  if(typeof idbRom==='function')return idbRom('put',{blob,name,at:Date.now()});
+  return new Promise(res=>{try{
+    const rq=indexedDB.open('bm5-privado',1);
+    rq.onupgradeneeded=()=>rq.result.createObjectStore('rom');
+    rq.onerror=()=>res(null);
+    rq.onsuccess=()=>{try{const tx=rq.result.transaction('rom','readwrite');
+      const op=tx.objectStore('rom').put({blob,name,at:Date.now()},'atual');
+      op.onsuccess=()=>res(true);op.onerror=()=>res(null)}catch(e){res(null)}};
+  }catch(e){res(null)}})}
+async function romTReceived(blob,name){
+  window.__bm5RomBlob=blob;
+  await romTSaveLocal(blob,name);
+  romT.state='saved';
+  romTScreen.style.display='none';
+  if(typeof privRomReady==='function'){ // site público/privada
+    privRomReady(blob,name,' (recebida do celular e guardada 💾)');
+    if(typeof romSavedShow==='function')romSavedShow(name);
+    if(typeof PRIV!=='undefined'&&PRIV&&typeof privPostRom==='function')
+      privPostRom(blob,name);
+  }else{ // APK
+    window.EJS_gameUrl=URL.createObjectURL(blob);
+  }
+  toast('💾 ROM salva na TV! Abrindo o jogo offline…');
+  const off=$('#btnOffline');if(off)setTimeout(()=>off.click(),600);}
+function romTConnect(onOpen){
+  const base=mirrorServerBase();
+  fetch(base+'/healthz',{cache:'no-store'}).catch(()=>{}).finally(()=>{
+    const ws=new WebSocket(base.replace(/^http/i,'ws'));romT.ws=ws;
+    ws.binaryType='arraybuffer';
+    ws.onopen=()=>{if(romT.ws===ws)onOpen()};
+    ws.onmessage=e=>{
+      if(e.data instanceof ArrayBuffer){romTOnChunk(e.data);return}
+      let m;try{m=JSON.parse(e.data)}catch(x){return}
+      romTOnMsg(m)};
+    ws.onerror=()=>{try{ws.close()}catch(e){}};});}
+function romTSend(o){if(romT.ws&&romT.ws.readyState===1)
+  try{romT.ws.send(JSON.stringify(o))}catch(e){}}
+function romTOnChunk(buf){
+  if(romT.role!=='tv')return;
+  const bytes=new Uint8Array(buf,16);
+  romT.chunks.push(bytes.slice());romT.got+=bytes.length;
+  const pct=romT.size?Math.round(romT.got*100/romT.size):0;
+  romTStatus('Recebendo a ROM do celular… '+pct+'% 📥');
+  romTSend({t:'romAck',got:romT.got});}
+async function romTOnMsg(m){
+  if(m.t==='romCode'){romT.code=m.code;$('#romTCode').textContent=m.code;
+    romTStatus('Esperando o celular enviar a ROM… 📱');return}
+  if(m.t==='romBad'){romTStatus('Código da TV não achado 😕 confere o código nela.');
+    romT.state='idle';return}
+  if(m.t==='romPeer'){romTStatus('Celular conectou! Recebendo a ROM… 📥');return}
+  if(m.t==='romMeta'&&romT.role==='tv'){
+    romT.name=m.name;romT.size=m.size;romT.chunks=[];romT.got=0;
+    romT.state='receiving';romTStatus('Recebendo '+m.name+'… 0% 📥');return}
+  if(m.t==='romDone'&&romT.role==='tv'){
+    const blob=new Blob(romT.chunks,{type:'application/octet-stream'});
+    if(blob.size!==romT.size){romTStatus('😕 A ROM chegou incompleta — tenta de novo.');
+      romT.state='idle';return}
+    romTStatus('✅ ROM recebida e salva! Abrindo o jogo…');
+    await romTReceived(blob,romT.name||'rom.smc');return}
+  if(m.t==='romJoined'&&romT.role==='phone'){romTSendFile();return}
+  if(m.t==='romAck'&&romT.role==='phone'){
+    if(romT.ackWait&&m.got>=romT.ackWait.need){
+      const w=romT.ackWait;romT.ackWait=null;w.resolve();}
+    return}
+  if(m.t==='romPeerLeft'||m.t==='romStopped'){
+    romTStatus('O outro lado saiu 😕 tenta de novo.');romT.state='idle';return}}
+async function romTSendFile(){
+  const got=await romTGetBlob();
+  if(!got){romTStatus('😕 Este aparelho ainda não tem ROM — escolha a ROM primeiro no menu.');
+    romT.state='idle';return}
+  const buf=await got.blob.arrayBuffer();
+  romT.size=buf.byteLength;romT.state='sending';
+  romTSend({t:'romMeta',name:got.name,size:buf.byteLength});
+  const CH=65536;let off=0;
+  while(off<buf.byteLength){
+    const part=new Uint8Array(buf,off,Math.min(CH,buf.byteLength-off));
+    const frame=new ArrayBuffer(16+part.length),dv=new DataView(frame);
+    dv.setUint8(0,3);dv.setUint32(1,off);
+    new Uint8Array(frame,16).set(part);
+    romT.ws.send(frame);
+    off+=part.length;
+    romTStatus('Enviando a ROM pra TV… '+
+      Math.round(off*100/buf.byteLength)+'% 📤');
+    await new Promise((resolve,reject)=>{
+      romT.ackWait={need:off,resolve};
+      setTimeout(()=>{if(romT.ackWait&&romT.ackWait.need===off){
+        romT.ackWait=null;reject(new Error('timeout'))}},15000);
+    }).catch(()=>{throw new Error('ack')});
+  }
+  romTSend({t:'romDone'});romT.state='sent';
+  romTStatus('✅ ROM enviada! Ela ficou salva na TV e o jogo abre lá. 🎉');
+  toast('📤 ROM enviada pra TV!');}
+$('#btnRomTTV').onclick=()=>{romT.role='tv';romT.state='waiting';
+  romTShow('romTTV');romTStatus('Conectando no servidor… ⏳');
+  romTConnect(()=>romTSend({t:'romCreate'}))};
+$('#btnRomTPhone').onclick=()=>{romTShow('romTPhone');
+  try{$('#romTJoinCode').focus()}catch(e){}};
+$('#btnRomTJoin').onclick=()=>{
+  const code=($('#romTJoinCode').value||'').toUpperCase().trim();
+  if(code.length!==6){romT.role='phone';
+    romTStatus('Digita o código de 6 letras/números que aparece na TV 📺');return}
+  romT.role='phone';romT.code=code;romT.state='connecting';
+  romTStatus('Conectando na TV… ⏳');
+  romTConnect(()=>romTSend({t:'romJoin',code}))};
+$('#romTJoinCode').addEventListener('keydown',e=>{
+  if(e.key==='Enter'){e.preventDefault();$('#btnRomTJoin').click()}});
+$('#btnRomTClose').onclick=()=>{
+  romTSend({t:'romStop'});
+  if(romT.ws){try{romT.ws.close()}catch(e){}romT.ws=null}
+  romTScreen.style.display='none';romT.state='idle';};
+window.__bm5RomT={romT,openRomT,get code(){return romT.code},
+  get state(){return romT.state},get got(){return romT.got}};
 
 window.__bm5={get mappings(){return mappings},setLocal,net,announce,applyAspect,applyFilter,localState,perf,setPerfMode,
   probeOnce,evaluateFrames,weakRenderer,classifyPerf,detectTV,moveFocus,goBack,
