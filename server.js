@@ -96,11 +96,11 @@ addEventListener('keydown',function(e){
 </script></body></html>`}
 function loginPage(err){return privPage('🔐 Área privada', `
 <div style="font-size:64px">💣</div><h1>Área privada</h1>
-<p>Digite o código pra entrar no jogo já com a ROM.</p>
+<p>Digite o <b>código privado</b> (8 ou mais letras/números — não é o código da sala, que tem 6) pra entrar no jogo já com a ROM.</p>
 ${err ? '<p id="msg">Código errado 😕 confere e tenta de novo.</p>' : ''}
 <form method="POST" action="/privado/login">
 <input name="code" type="password" autocomplete="current-password"
- placeholder="CÓDIGO" autofocus>
+ placeholder="CÓDIGO PRIVADO (8+)" autofocus>
 <button type="submit">▶️ Entrar</button></form>
 <p class="small">Dica pra TV: salve esta página nos favoritos já com o código
 no endereço (?k=SEU-CÓDIGO) pra entrar direto pelo controle.</p>`)}

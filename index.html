@@ -139,8 +139,8 @@ body.light #chatPanel{background:#111}
     <div class="row">Nome da sala: <input id="roomName" maxlength="30" placeholder="Ex.: Batalha da galera" style="width:260px"></div>
     <button class="big" id="btnCreatePublic">🌍 Criar sala PÚBLICA<br><span class="small">aparece na lista aí em cima, qualquer um entra sem código</span></button>
     <button class="big" id="btnCreate">🔐 Criar sala PRIVADA<br><span class="small">só entra quem tiver o código de 6 caracteres</span></button>
-    <h2>🔑 Entrar com código</h2>
-    <div class="row"><input id="joinCode" maxlength="6" placeholder="CÓDIGO" style="width:200px;text-transform:uppercase;letter-spacing:4px">
+    <h2>🔑 Código da sala (6 letras/números)</h2>
+    <div class="row"><input id="joinCode" maxlength="6" placeholder="CÓDIGO DA SALA (6)" style="width:200px;text-transform:uppercase;letter-spacing:4px">
     <button id="btnJoin" class="joinPub">🔑 Entrar com código</button></div>
     <div id="roomInfo" style="display:none">
       <div class="row" id="roomCodeLabel">Código da sala (passa só pra quem vai jogar):</div>
@@ -691,7 +691,7 @@ function hostData(conn,m){
     Object.values(net.conns).forEach(c=>{try{c.send(out)}catch(e){}})}
 }
 $('#btnJoin').onclick=()=>{const code=$('#joinCode').value.toUpperCase().trim();
-  if(code.length!==6)return toast('🔑 Digite o código de 6 caracteres');
+  if(code.length!==6)return toast('🔑 Digite o código da sala: 6 letras/números');
   if(serverAddr())return connectServer({t:'join',code,name:myName()});
   loadPeer(()=>{
     $('#netMsg').textContent='Procurando a sala '+code+'…';
@@ -730,7 +730,7 @@ function renderRoster(){
 function netMsg(m){
   if(m.t==='created'){net.myId=m.myId;net.code=m.code;net.members=m.members;net.isHost=true;
     $('#roomCode').textContent=m.public?('🌍 '+m.roomName):m.code;
-    $('#roomCodeLabel').textContent=m.public?'Sala pública — já tá na lista pra galera entrar!':'Código da sala (passa só pra quem vai jogar):';
+    $('#roomCodeLabel').textContent=m.public?'Sala pública — já tá na lista pra galera entrar!':'Código da sala — 6 letras/números (passa só pra quem vai jogar):';
     $('#roomInfo').style.display='block';
     $('#netMsg').textContent=m.public?'Sala pública criada! Qualquer um entra pela lista, sem código 🌍':'Sala privada criada! Passa o código só pra quem vai jogar 🔐';
     renderRoster();toast('Você é 🎮 Jogador 1');clearChat();
@@ -739,7 +739,7 @@ function netMsg(m){
   else if(m.t==='wantState'){if(net.isHost)sendState(m.to,true)}
   else if(m.t==='joined'){net.myId=m.myId;net.code=m.code;net.members=m.members;net.isHost=false;
     $('#roomCode').textContent=m.public?('🌍 '+(m.roomName||'Sala pública')):m.code;
-    $('#roomCodeLabel').textContent=m.public?'Você entrou na sala pública:':'Código da sala:';
+    $('#roomCodeLabel').textContent=m.public?'Você entrou na sala pública:':'Código da sala (6 letras/números):';
     $('#roomInfo').style.display='block';
     $('#netMsg').textContent='Você entrou na sala! 🎉';renderRoster();clearChat();
     toast('Você é '+roleLabel(net.myPlayer));
