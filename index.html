@@ -203,6 +203,45 @@ body.light #chatPanel{background:#111}
  </div>
 </div>
 <script>
+/* 🔊 Captura do som do jogo (pro Modo TV): o emulador cria o
+   AudioContext dele por dentro (wasm) e liga a saída direto nos
+   alto-falantes — não há nó acessível pra "pegar" depois. Então a
+   gente intercepta ANTES: todo nó que ligar no destino (alto-falante)
+   liga também num "desvio" (gain) nosso, de onde o Modo TV tira a
+   faixa de áudio (WebRTC) e as amostras (WebSocket). Sem isso a TV
+   ficava muda: o código antigo tentava ac.connect(dest), mas
+   AudioContext não é nó de áudio e a chamada falhava em silêncio. */
+(function(){
+  const taps=[]; // {ac,gain,dest,nodes:WeakSet}
+  function tapFor(ac){
+    let t=taps.find(x=>x.ac===ac);
+    if(!t){try{const gain=ac.createGain();gain.gain.value=1;
+      const dest=ac.createMediaStreamDestination?ac.createMediaStreamDestination():null;
+      if(dest)gain.connect(dest);
+      t={ac,gain,dest,nodes:new WeakSet(),sources:0};taps.push(t);}catch(e){return null}}
+    return t;}
+  try{
+    const origConnect=AudioNode.prototype.connect;
+    AudioNode.prototype.connect=function(dest){
+      const r=origConnect.apply(this,arguments);
+      try{const ac=this.context;
+        if(ac&&dest===ac.destination&&this!==ac.destination){
+          const t=tapFor(ac);
+          if(t&&!t.nodes.has(this)){t.nodes.add(this);t.sources++;
+            origConnect.call(this,t.gain);}}}catch(e){}
+      return r;};
+  }catch(e){}
+  ['AudioContext','webkitAudioContext'].forEach(name=>{
+    const Orig=window[name];if(!Orig||Orig.__bm5Tap)return;
+    function Wrapped(){const ac=new Orig(...arguments);tapFor(ac);return ac}
+    Wrapped.prototype=Orig.prototype;Wrapped.__bm5Tap=true;
+    try{window[name]=Wrapped}catch(e){}});
+  window.__bm5AudioTap={taps,
+    best(){return taps.filter(t=>t.sources>0)
+      .sort((a,b)=>(b.ac.state==='running')-(a.ac.state==='running'))[0]||taps[0]||null}};
+})();
+</script>
+<script>
 const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
 const store={get(k,d){try{const v=localStorage.getItem('bm5_'+k);return v?JSON.parse(v):d}catch(e){return d}},set(k,v){try{localStorage.setItem('bm5_'+k,JSON.stringify(v))}catch(e){}}};
 let toastT;function toast(m){const t=$('#toast');t.textContent=m;t.style.display='block';clearTimeout(toastT);toastT=setTimeout(()=>t.style.display='none',2800)}
@@ -1134,7 +1173,10 @@ if(perf.isTV)focusEl(PRIV&&PRIV.romUrl?$('#btnOnline'):$('#romPick'));
 const mirror={role:null,ws:null,pc:null,code:null,active:false,receiving:false,
   sending:false,fallback:false,frames:0,lastFrameAt:0,mask:0,appliedMask:0,
   stream:null,frameTimer:null,ackWait:0,quality:.55,fps:15,reconnectT:null,
-  wantReconnect:false,backHeldAt:0,capRetryT:null};
+  wantReconnect:false,backHeldAt:0,capRetryT:null,
+  audioChunks:0,audioSamples:0,audioPlayed:0,audioPeak:0,audioSent:0,
+  audioOn:false,audioCtx:null,audioGain:null,audioNext:0,audioRetryT:null,
+  capProc:null,capZero:null,capTap:null,capBuf:[],capRate:22050};
 function mirrorServerBase(){
   try{
     if(window.__BM5_PRIVATE__)return location.origin;
@@ -1170,20 +1212,31 @@ const mirrorScreen=mirrorEl(`<div class="screen" id="mirrorScreen" style="displa
    <button id="btnMirrorJoin" style="font-size:19px;padding:12px 20px">📺 Enviar</button></div>
    <p class="small" id="mirrorPhoneStatus">Abre o jogo primeiro (offline ou online), depois envia. 🎮</p>
   </div>
+  <button class="big" id="btnMirrorMap">🎮 Mapear teclas<br><span class="small">setas + OK + Voltar já vêm prontos — ou grava do teu jeito</span></button>
   <button class="big" id="btnMirrorStop" style="display:none">⏹️ Parar o espelho</button>
   <button class="big" id="btnMirrorClose">⬅️ Voltar</button>
  </div></div>`);
 document.body.appendChild(mirrorScreen);
 const mirrorStage=mirrorEl(`<div id="mirrorStage" style="display:none;position:fixed;inset:0;background:#000;z-index:39">
- <video id="mirrorVideo" autoplay playsinline style="width:100%;height:100%;object-fit:contain;display:none"></video>
+ <video id="mirrorVideo" autoplay playsinline muted style="width:100%;height:100%;object-fit:contain;display:none"></video>
  <img id="mirrorImg" alt="" style="width:100%;height:100%;object-fit:contain;display:none;image-rendering:pixelated">
  <div id="mirrorHud" style="position:absolute;left:0;right:0;bottom:0;padding:10px;text-align:center;
    background:rgba(0,0,0,.55);color:#fff;font-size:18px">📺 Espelho do celular — setas + OK (bomba) + Voltar (B) • segure Voltar pra sair</div>
+ <button id="btnMirrorSound" style="display:none;position:absolute;left:50%;bottom:84px;transform:translateX(-50%);
+   font-size:30px;font-weight:800;padding:20px 34px;border-radius:18px;background:#ffd23f;color:#111;
+   border:4px solid #fff;z-index:5">🔊 Ativar som</button>
+ <button id="btnMirrorMapStage" title="Mapear teclas" style="position:absolute;right:14px;top:14px;
+   font-size:20px;padding:12px 16px;border-radius:14px;background:rgba(35,35,74,.9);color:#fff;
+   border:2px solid rgba(255,255,255,.5);z-index:5">🎮 Mapear teclas</button>
 </div>`);
 document.body.appendChild(mirrorStage);
+function mirrorSoundLabel(){
+  if(mirror.role==='tv')return mirror.audioOn?'🔊 som ligado':'🔇 sem som — aperta OK ou toca em 🔊 Ativar som';
+  return mirror.audioSent>0?'🔊 enviando som':'🔇 preparando o som…';}
 function mirrorStatus(t){const s=mirror.role==='tv'?$('#mirrorTVStatus'):$('#mirrorPhoneStatus');
   if(s)s.textContent=t;const h=$('#mirrorHud');
-  if(h&&mirror.receiving)h.textContent='📺 '+t+' — setas + OK (bomba) + Voltar (B) • segure Voltar pra sair';}
+  if(h&&mirror.receiving)h.textContent='📺 '+t+' • '+mirrorSoundLabel()+
+    ' — setas + OK (bomba) + Voltar (B) • segure Voltar pra sair';}
 function mirrorShow(part){['mirrorHome','mirrorTV','mirrorPhone'].forEach(id=>{
     document.getElementById(id).style.display=id===part?'':'none'});
   $('#btnMirrorStop').style.display=mirror.active?'':'none';}
@@ -1199,10 +1252,123 @@ function closeMirrorScreen(){mirrorScreen.style.display='none'}
     <span class="small">espelhar na TV sem ROM — ou receber como TV</span></button>`);
     onlineBtn.insertAdjacentElement('beforebegin',b);}}
   if(b)b.onclick=()=>openMirror();
+  if(b&&!$('#btnMapHome')){const mb=mirrorEl(`<button class="big" id="btnMapHome">🎮 MAPEAR TECLAS<br>
+    <span class="small">controle de TV, teclado ou controle físico — fica salvo</span></button>`);
+    b.insertAdjacentElement('afterend',mb);mb.onclick=()=>openKeyMap();}
   const bar=$('#bar');
   if(bar){const b=mirrorEl('<button id="btnMirrorBar" title="Modo TV (espelho)">📺</button>');
     bar.appendChild(b);b.onclick=()=>openMirror();}
 })();
+/* 🎮 Mapear teclas visível: tela inicial, Modo TV e Ajustes abrem o
+   mesmo painel (tocar ação → apertar tecla/botão → salva no aparelho;
+   preset TV setas/OK/Voltar continua). */
+function openKeyMap(){
+  const p=$('#panel');if(!p)return;
+  p.style.display='block';p.style.zIndex=60;
+  if(!$('#btnMapClose')){const cb=mirrorEl(
+    '<button class="big" id="btnMapClose">✔️ Pronto — voltar</button>');
+    const list=$('#mapList');if(list)list.insertAdjacentElement('afterend',cb);
+    cb.onclick=()=>{p.style.display='none';p.style.zIndex='';
+      if(mirror.active&&mirror.role==='tv'&&mirror.receiving)
+        mirrorStatus('Espelhando do celular 🎉');
+      else if(mirror.active)openMirror();};}
+  const list=$('#mapList');
+  if(list)try{list.scrollIntoView({block:'center'})}catch(e){}
+  const f=p.querySelector('#mapList [data-map]')||$('#mapPresetTV');
+  if(f)try{f.focus()}catch(e){}}
+/* 🔊 Som do espelho — celular captura, TV reproduz.
+   Celular: amostras do desvio de áudio (tap) viram PCM mono
+   22050 Hz (16000 no leve) e vão por WebSocket em pedacinhos de
+   ~90 ms — funciona no WebRTC E no fallback de quadros (que antes
+   era mudo). A faixa WebRTC também leva o áudio do desvio.
+   TV: WebAudio agenda os pedacinhos com buffer pequeno; se o
+   navegador exigir um toque, aparece o botão grande 🔊 Ativar som. */
+function mirrorB64(bytes){let bin='';
+  for(let i=0;i<bytes.length;i+=8192)
+    bin+=String.fromCharCode.apply(null,bytes.subarray(i,i+8192));
+  return btoa(bin)}
+function mirrorStartAudioCapture(){
+  if(mirror.role!=='phone'||mirror.capProc)return;
+  const tap=window.__bm5AudioTap&&__bm5AudioTap.best();
+  if(!tap||!tap.sources){
+    clearTimeout(mirror.audioRetryT);
+    mirror.audioRetryT=setTimeout(()=>{if(mirror.active)mirrorStartAudioCapture()},800);
+    return}
+  try{
+    const ac=tap.ac;if(ac.resume)ac.resume().catch(()=>{});
+    const proc=ac.createScriptProcessor(4096,2,1);
+    const zero=ac.createGain();zero.gain.value=0;
+    mirror.capRate=mirrorLite()?16000:22050;mirror.capBuf=[];
+    proc.onaudioprocess=e=>{
+      if(!mirror.active||mirror.role!=='phone')return;
+      const L=e.inputBuffer.getChannelData(0);
+      const R=e.inputBuffer.numberOfChannels>1?e.inputBuffer.getChannelData(1):L;
+      const ratio=ac.sampleRate/mirror.capRate;
+      const n=Math.floor(L.length/ratio);
+      for(let i=0;i<n;i++){const j=Math.floor(i*ratio);
+        let v=(L[j]+R[j])/2;v=Math.max(-1,Math.min(1,v));
+        mirror.capBuf.push(Math.round(v*32767))}
+      if(mirror.capBuf.length>=2048){
+        const chunk=mirror.capBuf.splice(0,mirror.capBuf.length);
+        if(mirror.ws&&mirror.ws.readyState===1&&mirror.ws.bufferedAmount<600000){
+          const bytes=new Uint8Array(new Int16Array(chunk).buffer);
+          mirrorSend({t:'mirrorAudio',rate:mirror.capRate,data:mirrorB64(bytes)});
+          mirror.audioSent++;}}
+    };
+    tap.gain.connect(proc);proc.connect(zero);zero.connect(ac.destination);
+    mirror.capProc=proc;mirror.capZero=zero;mirror.capTap=tap;
+    mirrorStatus('Enviando tela e som pra TV 📺🔊');
+  }catch(e){clearTimeout(mirror.audioRetryT);
+    mirror.audioRetryT=setTimeout(()=>{if(mirror.active)mirrorStartAudioCapture()},1500)}}
+function mirrorStopAudioCapture(){
+  clearTimeout(mirror.audioRetryT);
+  try{if(mirror.capTap&&mirror.capProc)mirror.capTap.gain.disconnect(mirror.capProc)}catch(e){}
+  try{if(mirror.capProc){mirror.capProc.onaudioprocess=null;mirror.capProc.disconnect()}}catch(e){}
+  try{if(mirror.capZero)mirror.capZero.disconnect()}catch(e){}
+  mirror.capProc=null;mirror.capZero=null;mirror.capTap=null;mirror.capBuf=[];}
+function mirrorUpdateSoundBtn(){
+  const b=$('#btnMirrorSound');if(!b)return;
+  const need=mirror.role==='tv'&&mirror.receiving&&!mirror.audioOn;
+  b.style.display=need?'block':'none';
+  if(need)try{b.focus()}catch(e){}}
+function mirrorEnsureTvAudio(){
+  try{
+    if(!mirror.audioCtx){
+      const AC=window.AudioContext||window.webkitAudioContext;if(!AC)return false;
+      mirror.audioCtx=new AC();
+      mirror.audioGain=mirror.audioCtx.createGain();mirror.audioGain.gain.value=.95;
+      mirror.audioGain.connect(mirror.audioCtx.destination);
+      mirror.audioNext=0;}
+    if(mirror.audioCtx.state==='suspended')mirror.audioCtx.resume().catch(()=>{});
+    mirror.audioOn=mirror.audioCtx.state==='running';
+    mirrorUpdateSoundBtn();
+    if(mirror.receiving)mirrorStatus('Espelhando do celular 🎉');
+    return mirror.audioOn;
+  }catch(e){return false}}
+function mirrorPlayAudio(m){
+  mirror.audioChunks++;
+  const v=$('#mirrorVideo');if(v)v.muted=true;
+  if(!mirror.audioCtx)mirrorEnsureTvAudio();
+  const ac=mirror.audioCtx;if(!ac)return;
+  if(ac.state==='suspended'){mirror.audioOn=false;mirrorUpdateSoundBtn();
+    ac.resume().then(()=>{mirror.audioOn=ac.state==='running';
+      mirrorUpdateSoundBtn()}).catch(()=>{});return}
+  mirror.audioOn=true;mirrorUpdateSoundBtn();
+  try{
+    const bin=atob(m.data);const n=bin.length>>1;if(!n)return;
+    const rate=Math.min(48000,Math.max(8000,m.rate|0||22050));
+    const buf=ac.createBuffer(1,n,rate);const ch=buf.getChannelData(0);
+    for(let i=0;i<n;i++){let v=(bin.charCodeAt(i*2)|(bin.charCodeAt(i*2+1)<<8));
+      if(v>32767)v-=65536;ch[i]=v/32768;
+      const a=Math.abs(ch[i]);if(a>mirror.audioPeak)mirror.audioPeak=a}
+    mirror.audioSamples+=n;
+    const src=ac.createBufferSource();src.buffer=buf;
+    src.connect(mirror.audioGain);
+    const now=ac.currentTime;
+    if(mirror.audioNext<now+.06||mirror.audioNext>now+.9)mirror.audioNext=now+.12;
+    src.onended=()=>{mirror.audioPlayed++};
+    src.start(mirror.audioNext);mirror.audioNext+=buf.duration;
+  }catch(e){}}
 function mirrorSend(o){if(mirror.ws&&mirror.ws.readyState===1)
   try{mirror.ws.send(JSON.stringify(o))}catch(e){}}
 async function mirrorConnect(onOpen){
@@ -1244,15 +1410,13 @@ function mirrorNewPC(){
 function mirrorClosePC(){if(mirror.pc){try{mirror.pc.close()}catch(e){}mirror.pc=null}}
 async function mirrorPhoneOffer(){
   const canvas=document.querySelector('#game canvas');
-  if(!canvas||!canvas.captureStream){mirrorStartFrames();return}
+  if(!canvas||!canvas.captureStream){mirrorStartFrames();mirrorStartAudioCapture();return}
   try{
     const stream=canvas.captureStream(mirrorLite()?20:30);
-    try{const e=window.EJS_emulator;
-      const ac=e&&(e.audioContext||(e.gameManager&&e.gameManager.audioContext));
-      if(ac&&ac.createMediaStreamDestination){
-        const dest=ac.createMediaStreamDestination();
-        if(ac.destination)ac.connect(dest);
-        dest.stream.getAudioTracks().forEach(t=>stream.addTrack(t));}}catch(x){}
+    try{const tap=window.__bm5AudioTap&&__bm5AudioTap.best();
+      if(tap&&tap.dest)tap.dest.stream.getAudioTracks()
+        .forEach(t=>stream.addTrack(t));}catch(x){}
+    mirrorStartAudioCapture();
     mirror.stream=stream;
     const pc=mirrorNewPC();
     stream.getTracks().forEach(t=>pc.addTrack(t,stream));
@@ -1300,7 +1464,7 @@ function mirrorOnMsg(m){
   if(m.t==='mirrorBad'){mirrorStatus('Código da TV não achado 😕 confere o código na TV e tenta de novo.');
     mirror.active=false;mirror.wantReconnect=false;mirrorShow('mirrorPhone');return}
   if(m.t==='mirrorPeer'){mirrorStatus('Celular conectou! Preparando a tela… 🎉');return}
-  if(m.t==='mirrorJoined'){mirror.sending=true;
+  if(m.t==='mirrorJoined'){mirror.sending=true;mirrorStartAudioCapture();
     mirrorStatus('Conectado na TV! Enviando a tela… 📺');
     const tryCap=()=>{if(!mirror.active)return;
       if(document.querySelector('#game canvas'))mirrorPhoneOffer();
@@ -1315,8 +1479,13 @@ function mirrorOnMsg(m){
           v.srcObject=e.streams[0];v.style.display='block';
           $('#mirrorImg').style.display='none';
           mirrorStage.style.display='block';mirror.receiving=true;
-          closeMirrorScreen();mirrorStatus('Espelhando do celular 🎉');
-          v.play&&v.play().catch(()=>{})};
+          closeMirrorScreen();mirrorEnsureTvAudio();
+          mirrorStatus('Espelhando do celular 🎉');
+          v.muted=mirror.audioChunks>0;
+          v.play&&v.play().catch(()=>mirrorUpdateSoundBtn());
+          setTimeout(()=>{if(mirror.receiving&&mirror.audioChunks===0&&
+            e.streams[0]&&e.streams[0].getAudioTracks().length){
+            v.muted=false;v.play&&v.play().catch(()=>mirrorUpdateSoundBtn())}},3000)};
         await pc.setRemoteDescription(m.data.sdp);
         const ans=await pc.createAnswer();await pc.setLocalDescription(ans);
         mirrorSend({t:'mirrorSignal',data:{sdp:pc.localDescription}});
@@ -1326,13 +1495,14 @@ function mirrorOnMsg(m){
         await mirror.pc.addIceCandidate(m.data.ice).catch(()=>{});
       }}catch(e){if(mirror.role==='phone')mirrorStartFrames()}})();
     return}
+  if(m.t==='mirrorAudio'&&mirror.role==='tv'){mirrorPlayAudio(m);return}
   if(m.t==='mirrorFrame'&&mirror.role==='tv'){
     const img=$('#mirrorImg');
     img.src='data:image/jpeg;base64,'+m.data;
     img.style.display='block';$('#mirrorVideo').style.display='none';
     mirrorStage.style.display='block';
     if(!mirror.receiving){mirror.receiving=true;closeMirrorScreen();
-      mirrorStatus('Espelhando do celular 🎉')}
+      mirrorEnsureTvAudio();mirrorStatus('Espelhando do celular 🎉')}
     mirror.frames++;mirror.lastFrameAt=Date.now();
     mirrorSend({t:'mirrorAck'});return}
   if(m.t==='mirrorAck'&&mirror.role==='phone'){
@@ -1345,11 +1515,11 @@ function mirrorOnMsg(m){
   if(m.t==='mirrorInput'&&mirror.role==='phone'){
     if(Number.isInteger(m.mask))mirrorApplyMask(m.mask&0xfff);return}
   if(m.t==='mirrorPeerLeft'){
-    if(mirror.role==='tv'){mirror.receiving=false;mirror.frames=0;
+    if(mirror.role==='tv'){mirror.receiving=false;mirror.frames=0;mirrorUpdateSoundBtn();
       mirrorStage.style.display='none';mirrorClosePC();
       openMirror('mirrorTV');
       mirrorStatus('Celular saiu — esperando conectar de novo no mesmo código… 📱')}
-    else{mirror.sending=false;mirrorStopFrames();mirrorClosePC();
+    else{mirror.sending=false;mirrorStopFrames();mirrorClosePC();mirrorStopAudioCapture();
       mirrorApplyMask(0);openMirror('mirrorPhone');
       mirrorStatus('A TV saiu 😕 confere o código e envia de novo.')}
     return}
@@ -1359,7 +1529,8 @@ function mirrorStop(remote){
   mirror.active=false;mirror.wantReconnect=false;mirror.receiving=false;
   mirror.sending=false;mirror.fallback=false;mirror.mask=0;
   clearTimeout(mirror.reconnectT);clearTimeout(mirror.capRetryT);
-  mirrorStopFrames();mirrorClosePC();
+  mirrorStopFrames();mirrorClosePC();mirrorStopAudioCapture();
+  mirror.audioNext=0;mirrorUpdateSoundBtn();
   if(mirror.stream){mirror.stream.getTracks().forEach(t=>{try{t.stop()}catch(e){}});
     mirror.stream=null}
   mirrorApplyMask(0);
@@ -1368,7 +1539,12 @@ function mirrorStop(remote){
   if(mirror.ws){try{mirror.ws.close()}catch(e){}mirror.ws=null}
   mirrorShow('mirrorHome');
   if(remote)toast('📺 Espelho parado do outro lado');}
-$('#btnMirrorTV').onclick=()=>mirrorStart('tv');
+$('#btnMirrorTV').onclick=()=>{mirrorEnsureTvAudio();mirrorStart('tv')};
+$('#btnMirrorMap').onclick=()=>openKeyMap();
+$('#btnMirrorMapStage').onclick=()=>openKeyMap();
+$('#btnMirrorSound').onclick=()=>{mirrorEnsureTvAudio();
+  const v=$('#mirrorVideo');if(v&&mirror.audioChunks===0)v.muted=false;
+  if(v)v.play&&v.play().catch(()=>{})};
 $('#btnMirrorPhone').onclick=()=>{mirrorShow('mirrorPhone');
   try{$('#mirrorJoinCode').focus()}catch(e){}};
 $('#btnMirrorJoin').onclick=()=>{
@@ -1384,12 +1560,33 @@ const MIRROR_KEYS={ArrowUp:4,ArrowDown:5,ArrowLeft:6,ArrowRight:7,
   Enter:8,' ':8,MediaPlayPause:3,MediaStop:2,
   ColorF0Red:9,ColorF1Green:1,ColorF2Yellow:2,ColorF3Blue:3};
 function mirrorKeyId(e){
+  try{const m=(typeof mappings!=='undefined'&&mappings[0])||{};
+    const codes=[e.code,e.key];
+    for(const [action,,id] of ACTIONS){const spec=m[action];
+      if(spec&&spec.t==='key'&&(codes.includes(spec.code)||
+        ((typeof TV_ALT!=='undefined'&&TV_ALT[spec.code])||[])
+          .some(c=>codes.includes(c))))return id}
+    const remapped=new Set(ACTIONS.filter(([a])=>m[a]&&m[a].t==='key')
+      .map(([, ,id])=>id));
+    if(MIRROR_KEYS[e.key]!==undefined)
+      return remapped.has(MIRROR_KEYS[e.key])?-1:MIRROR_KEYS[e.key];
+    if(['Escape','BrowserBack','GoBack','XF86Back','Backspace'].includes(e.key)||
+       e.keyCode===461||e.keyCode===10009||e.keyCode===8)
+      return remapped.has(0)?-1:0;
+  }catch(x){}
   if(MIRROR_KEYS[e.key]!==undefined)return MIRROR_KEYS[e.key];
   if(['Escape','BrowserBack','GoBack','XF86Back','Backspace'].includes(e.key)||
      e.keyCode===461||e.keyCode===10009||e.keyCode===8)return 0;
   return -1}
+function mirrorPanelBusy(){
+  const p=$('#panel');
+  return (p&&p.style.display==='block')||
+    (typeof capturing!=='undefined'&&!!capturing)}
 addEventListener('keydown',e=>{
-  if(!mirror.receiving||mirror.role!=='tv')return;
+  if(!mirror.receiving||mirror.role!=='tv'||mirrorPanelBusy())return;
+  if(!mirror.audioOn&&(e.key==='Enter'||e.key===' ')){
+    e.preventDefault();e.stopImmediatePropagation();
+    $('#btnMirrorSound').click();return}
   const id=mirrorKeyId(e);if(id<0)return;
   e.preventDefault();e.stopImmediatePropagation();
   if(id===0&&!e.repeat)mirror.backHeldAt=Date.now();
@@ -1397,7 +1594,7 @@ addEventListener('keydown',e=>{
   if(nm!==mirror.mask){mirror.mask=nm;mirrorSend({t:'mirrorInput',mask:nm})}
 },true);
 addEventListener('keyup',e=>{
-  if(!mirror.receiving||mirror.role!=='tv')return;
+  if(!mirror.receiving||mirror.role!=='tv'||mirrorPanelBusy())return;
   const id=mirrorKeyId(e);if(id<0)return;
   e.preventDefault();e.stopImmediatePropagation();
   if(id===0&&mirror.backHeldAt&&Date.now()-mirror.backHeldAt>900){
@@ -1410,6 +1607,13 @@ addEventListener('keyup',e=>{
 setInterval(()=>{if(mirror.receiving&&mirror.role==='tv')
   mirrorSend({t:'mirrorInput',mask:mirror.mask})},300);
 window.__bm5Mirror={mirror,openMirror,mirrorStart,mirrorStop,mirrorStartFrames,
+  openKeyMap,mirrorEnsureTvAudio,
+  get audioChunks(){return mirror.audioChunks},
+  get audioPlayed(){return mirror.audioPlayed},
+  get audioSamples(){return mirror.audioSamples},
+  get audioPeak(){return mirror.audioPeak},
+  get audioSent(){return mirror.audioSent},
+  get audioOn(){return mirror.audioOn},
   get receiving(){return mirror.receiving},get sending(){return mirror.sending},
   get code(){return mirror.code},get frames(){return mirror.frames}};
 

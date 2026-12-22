@@ -282,14 +282,14 @@ const server = http.createServer((req, res) => {
   if (url.pathname === '/healthz' || url.pathname === '/api/ping') {
     res.writeHead(200, {'Content-Type':'application/json',
       'Access-Control-Allow-Origin':'*','Cache-Control':'no-store'});
-    res.end(JSON.stringify({ok:true, service:'bomberman5-salas', version:'2.4', rooms:rooms.size}));
+    res.end(JSON.stringify({ok:true, service:'bomberman5-salas', version:'2.5', rooms:rooms.size}));
     return;
   }
   // Lobby: lista das salas PÚBLICAS (privadas nunca aparecem aqui).
   if (url.pathname === '/api/rooms') {
     res.writeHead(200, {'Content-Type':'application/json',
       'Access-Control-Allow-Origin':'*','Cache-Control':'no-store'});
-    res.end(JSON.stringify({ok:true, version:'2.4', rooms:publicRooms()}));
+    res.end(JSON.stringify({ok:true, version:'2.5', rooms:publicRooms()}));
     return;
   }
   if (url.pathname === '/privado' || url.pathname.startsWith('/privado/')) {
@@ -520,12 +520,16 @@ function handleMirror(me, msg){
     mirrorLeave(me,true);
     let code=String(msg.code||'').toUpperCase().trim();
     let s=/^[A-Z0-9]{6}$/.test(code)?mirrors.get(code):null;
-    if (s&&s.tv&&s.tv!==me) s=null; // código ocupado por outra TV
+    // TV reconectando retoma o MESMO código (quem tem o código é a dona
+    // da sessão); sem isso ela ganhava código novo e o celular ficava
+    // preso na sessão antiga, sem controle nem som.
+    if (s&&s.tv&&s.tv!==me) mirrorLeave(s.tv,false);
     if (!s){code=genCode();while(mirrors.has(code))code=genCode();
       s={code,tv:null,phone:null,lastFrameAt:0};mirrors.set(code,s);}
     s.tv=me;me.mirror=s;me.mirrorRole='tv';
     wsSend(me.ws,{t:'mirrorCode',code:s.code});
-    if (s.phone) wsSend(me.ws,{t:'mirrorPeer'});
+    if (s.phone){wsSend(me.ws,{t:'mirrorPeer'});
+      wsSend(s.phone.ws,{t:'mirrorJoined',code:s.code});} // celular reenvia tela+som
     return;}
   if (msg.t === 'mirrorJoin') { // celular: entra com o código da TV
     mirrorLeave(me,true);
@@ -555,6 +559,11 @@ function handleMirror(me, msg){
     me.mirror.lastFrameAt=now;
     wsSend(peer.ws,{t:'mirrorFrame',data:msg.data,
       w:Math.min(1920,msg.w|0),h:Math.min(1080,msg.h|0)});return;}
+  if (msg.t === 'mirrorAudio') { // som do jogo celular -> TV (PCM base64)
+    if (me.mirrorRole!=='phone') return;
+    if (typeof msg.data!=='string'||msg.data.length>40000) return;
+    const rate=Math.min(48000,Math.max(8000,msg.rate|0||22050));
+    wsSend(peer.ws,{t:'mirrorAudio',rate,data:msg.data});return;}
   if (msg.t === 'mirrorAck') {wsSend(peer.ws,{t:'mirrorAck'});return;}
   if (msg.t === 'mirrorInput') { // controle da TV -> celular
     if (me.mirrorRole!=='tv') return;
