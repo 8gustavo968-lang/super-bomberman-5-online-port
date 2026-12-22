@@ -9,6 +9,13 @@
 //
 // Modo PC privado (com SITE_CODE definido, ex.: LIGAR-NO-PC.bat): mantém o
 // comportamento antigo — site local atrás do código de entrada.
+//
+// Página privada do dono (com PRIVATE_CODE definida no ambiente, ex.:
+// Environment Variables do Render): mesmo jogo/online já com a ROM, pra
+// TV sem carregar arquivo. A ROM é ENVIADA pelo dono uma vez e fica só
+// em MEMÓRIA (nunca em disco/repo); se o servidor dormir/reiniciar, a
+// página pede o envio de novo. Sem PRIVATE_CODE, a rota responde 404.
+// O código nunca fica no código-fonte nem no repositório.
 const http = require('http'), fs = require('fs'), path = require('path'),
       crypto = require('crypto'), os = require('os');
 const PORT = process.env.PORT || 8080;
@@ -22,21 +29,235 @@ const tokens = new Set();
 function authed(req){const c = req.headers.cookie || '';const m = c.match(/bm5=([a-f0-9]+)/);
   return m && tokens.has(m[1])}
 
+
+/* ---------- página privada do dono (PRIVATE_CODE no ambiente) ---------- */
+const PRIV_CODE = process.env.PRIVATE_CODE || '';
+const PRIV_ON = PRIV_CODE.length >= 8; // sem código forte definido: desligada (404)
+let privRom = null; // {buf,name,at} — SÓ em memória, nunca em disco/repo
+const privTokens = new Set();
+const loginFails = new Map(); // ip -> [timestamps] (anti força-bruta simples)
+const ROM_MAX = 8 * 1024 * 1024;
+function sha256(x){return crypto.createHash('sha256').update(String(x)).digest()}
+function codeOk(c){return PRIV_ON && !!c &&
+  crypto.timingSafeEqual(sha256(c), sha256(PRIV_CODE))}
+function cookieVal(req, name){const m = (req.headers.cookie || '')
+  .match(new RegExp('(?:^|;\\s*)' + name + '=([a-f0-9]+)'));return m && m[1]}
+function privAuthed(req, url){
+  if (!PRIV_ON) return false;
+  const k = url.searchParams.get('k');
+  if (k && codeOk(k)) return 'code';
+  const t = cookieVal(req, 'bm5priv');
+  if (t && privTokens.has(t)) return 'cookie';
+  if (codeOk(req.headers['x-private-code'])) return 'header';
+  return false;
+}
+function grantPriv(req, res){
+  const t = crypto.randomBytes(32).toString('hex');
+  privTokens.add(t);
+  if (privTokens.size > 50) privTokens.delete(privTokens.values().next().value);
+  const secure = req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : '';
+  res.setHeader('Set-Cookie', 'bm5priv=' + t +
+    '; Path=/privado; HttpOnly; SameSite=Lax; Max-Age=2592000' + secure);
+}
+function clientIp(req){return String(req.headers['x-forwarded-for'] || '')
+  .split(',')[0].trim() || req.socket.remoteAddress || '?'}
+function noteFail(req){const ip = clientIp(req), now = Date.now();
+  const arr = (loginFails.get(ip) || []).filter(t => now - t < 600000);
+  arr.push(now);loginFails.set(ip, arr);return arr.length}
+function tooManyFails(req){const now = Date.now();
+  return (loginFails.get(clientIp(req)) || []).filter(t => now - t < 600000).length >= 20}
+function escHtml(x){return String(x || '').replace(/&/g,'&amp;').replace(/</g,'&lt;')
+  .replace(/>/g,'&gt;').replace(/"/g,'&quot;')}
+const PRIV_HEADERS = {'Cache-Control':'no-store','X-Robots-Tag':'noindex, nofollow',
+  'Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff'};
+function privPage(title, body){return `<!doctype html><html lang="pt-BR"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer"><title>${title}</title><style>
+*{box-sizing:border-box}body{margin:0;background:#0b0b18;color:#fff;font-family:system-ui,sans-serif;
+display:grid;place-items:center;min-height:100dvh;text-align:center;padding:4vh 5vw}
+.card{max-width:760px;width:100%}h1{color:#ffd23f;font-size:40px}
+p{font-size:19px;line-height:1.6}.small{font-size:16px;color:#bbb}
+input,button{font-size:24px;padding:16px 20px;border-radius:12px;margin:8px 0;width:100%}
+input{background:#16162b;color:#fff;border:2px solid #44447a;text-align:center}
+button{background:#23234a;color:#fff;border:1px solid #44447a;cursor:pointer}
+button:focus,input:focus{outline:5px solid #ffd23f;outline-offset:2px}
+button:focus{background:#ffd23f;color:#111;font-weight:700}
+#msg{color:#ffd23f;min-height:1.6em}
+</style></head><body><div class="card">${body}</div>
+<script>
+// D-pad da TV: setas movem o foco, OK/Enter confirma (nativo)
+addEventListener('keydown',function(e){
+  if(!/^Arrow/.test(e.key))return;
+  var els=[].slice.call(document.querySelectorAll('button,input'))
+    .filter(function(el){return el.getClientRects().length});
+  var i=els.indexOf(document.activeElement);
+  var n=(e.key==='ArrowDown'||e.key==='ArrowRight')?i+1:i-1;
+  if(els[n]){e.preventDefault();els[n].focus()}});
+</script></body></html>`}
+function loginPage(err){return privPage('🔐 Área privada', `
+<div style="font-size:64px">💣</div><h1>Área privada</h1>
+<p>Digite o código pra entrar no jogo já com a ROM.</p>
+${err ? '<p id="msg">Código errado 😕 confere e tenta de novo.</p>' : ''}
+<form method="POST" action="/privado/login">
+<input name="code" type="password" autocomplete="current-password"
+ placeholder="CÓDIGO" autofocus>
+<button type="submit">▶️ Entrar</button></form>
+<p class="small">Dica pra TV: salve esta página nos favoritos já com o código
+no endereço (?k=SEU-CÓDIGO) pra entrar direto pelo controle.</p>`)}
+function uploadPage(){const cur = privRom ?
+  `<p>ROM guardada agora: <b>${escHtml(privRom.name)}</b>
+   (${(privRom.buf.length/1048576).toFixed(1)} MB). Enviar outra troca a atual.</p>` : '';
+  return privPage('📂 Enviar a ROM', `
+<div style="font-size:64px">💣</div><h1>Enviar a ROM uma vez</h1>
+<p>Escolha o arquivo da sua ROM (.smc, .sfc ou .zip, até 8 MB).
+Ela fica guardada <b>só na memória do servidor</b> — nunca vai pro
+repositório nem fica salva em disco.</p>
+<p class="small">⚠️ Se o servidor dormir ou reiniciar (plano grátis dorme
+após ~15 min sem uso), ele <b>esquece a ROM</b> e esta tela pede pra
+enviar de novo. É só enviar outra vez, rapidinho. 👍</p>
+${cur}
+<input type="file" id="f" accept=".smc,.sfc,.zip" autofocus>
+<button id="go">📤 Enviar e jogar</button>
+${privRom ? '<button id="del">🗑️ Apagar a ROM da memória</button>' : ''}
+<p id="msg"></p>
+<script>
+var k=new URLSearchParams(location.search).get('k');
+var suffix=k?'?k='+encodeURIComponent(k):'';
+var msg=document.getElementById('msg');
+document.getElementById('go').onclick=async function(){
+  var f=document.getElementById('f').files[0];
+  if(!f){msg.textContent='Escolha o arquivo da ROM primeiro 📂';return}
+  if(!/\\.(smc|sfc|zip)$/i.test(f.name)){msg.textContent='Só aceito .smc, .sfc ou .zip 😕';return}
+  if(f.size>8*1024*1024){msg.textContent='Arquivo grande demais (máximo 8 MB) 😕';return}
+  msg.textContent='Enviando '+(f.size/1048576).toFixed(1)+' MB… ⏳';
+  try{
+    var r=await fetch('/privado/rom'+suffix,{method:'POST',credentials:'same-origin',
+      headers:{'Content-Type':'application/octet-stream',
+        'X-Rom-Name':encodeURIComponent(f.name)},body:f});
+    var d=await r.json().catch(function(){return{}});
+    if(r.ok&&d.ok){msg.textContent='ROM guardada! Abrindo o jogo… 🎉';
+      location.href='/privado'+suffix}
+    else msg.textContent='Não consegui guardar: '+(d.error||('erro '+r.status))+' 😕';
+  }catch(e){msg.textContent='Falhou o envio, confere a internet e tenta de novo 😕'}
+};
+var del=document.getElementById('del');
+if(del)del.onclick=async function(){
+  await fetch('/privado/apagar'+suffix,{method:'POST',credentials:'same-origin'});
+  location.reload()};
+</script>`)}
+function handlePrivate(req, res, url){
+  const p = url.pathname.replace(/\/+$/, '') || '/privado';
+  const notFound = () => {res.writeHead(404,
+    {...PRIV_HEADERS, 'Content-Type':'text/plain; charset=utf-8'});
+    res.end('não achei')};
+  const json = (code, obj) => {res.writeHead(code,
+    {...PRIV_HEADERS, 'Content-Type':'application/json'});
+    res.end(JSON.stringify(obj))};
+  if (!PRIV_ON) return notFound(); // desligada: nem parece que existe
+  if (tooManyFails(req)) return notFound();
+  const auth = privAuthed(req, url);
+  if (p === '/privado/login' && req.method === 'POST') {
+    let b = '';
+    req.on('data', d => {b += d; if (b.length > 4096) req.destroy()});
+    req.on('end', () => {
+      let code = '';
+      try{code = JSON.parse(b).code || ''}catch(e){
+        code = new URLSearchParams(b).get('code') || ''}
+      if (codeOk(code)) {grantPriv(req, res);
+        res.writeHead(303, {...PRIV_HEADERS, Location:'/privado'});res.end();}
+      else {noteFail(req);
+        res.writeHead(401, {...PRIV_HEADERS,
+          'Content-Type':'text/html; charset=utf-8'});
+        res.end(loginPage(true));}});
+    return;
+  }
+  if (p === '/privado/rom' && req.method === 'GET') {
+    if (!auth || !privRom) return notFound();
+    if (auth === 'code') grantPriv(req, res);
+    res.writeHead(200, {...PRIV_HEADERS,
+      'Content-Type':'application/octet-stream',
+      'Content-Length':privRom.buf.length,
+      'Content-Disposition':'inline; filename="' +
+        privRom.name.replace(/[^\w.\- ]/g, '_') + '"'});
+    res.end(privRom.buf);
+    return;
+  }
+  if (p === '/privado/rom' && req.method === 'POST') {
+    if (!auth) return notFound();
+    let name = '';
+    try{name = decodeURIComponent(req.headers['x-rom-name'] ||
+      url.searchParams.get('name') || '')}catch(e){}
+    name = name.split(/[\\/]/).pop().replace(/[<>"']/g, '').slice(0, 80);
+    if (!/\.(smc|sfc|zip)$/i.test(name))
+      return json(400, {ok:false, error:'só aceito .smc, .sfc ou .zip'});
+    const chunks = [];let total = 0, refused = false;
+    req.on('data', d => {total += d.length;
+      if (total > ROM_MAX && !refused) {refused = true;
+        json(413, {ok:false, error:'arquivo grande demais (máximo 8 MB)'});
+        req.destroy();}
+      else if (!refused) chunks.push(d);});
+    req.on('end', () => {if (refused) return;
+      const buf = Buffer.concat(chunks);
+      if (!buf.length) return json(400, {ok:false, error:'arquivo vazio'});
+      if (/\.zip$/i.test(name) && !(buf[0] === 0x50 && buf[1] === 0x4b))
+        return json(400, {ok:false, error:'esse .zip não parece um zip de verdade'});
+      privRom = {buf, name, at:Date.now()}; // só memória!
+      json(200, {ok:true, size:buf.length, name});});
+    return;
+  }
+  if (p === '/privado/apagar' && req.method === 'POST') {
+    if (!auth) return notFound();
+    privRom = null;
+    return json(200, {ok:true});
+  }
+  if (p !== '/privado' || req.method !== 'GET') return notFound();
+  if (!auth) {
+    if (url.searchParams.has('k')) {noteFail(req);return notFound()}
+    res.writeHead(401, {...PRIV_HEADERS,
+      'Content-Type':'text/html; charset=utf-8'});
+    res.end(loginPage(false));
+    return;
+  }
+  if (auth === 'code') grantPriv(req, res);
+  if (!privRom || url.searchParams.get('trocar') === '1') {
+    res.writeHead(200, {...PRIV_HEADERS,
+      'Content-Type':'text/html; charset=utf-8'});
+    res.end(uploadPage());
+    return;
+  }
+  // mesmo index.html do site público, com a ROM vindo da rota protegida
+  fs.readFile(path.join(ROOT, 'index.html'), 'utf8', (e, html) => {
+    if (e) {res.writeHead(500, PRIV_HEADERS);res.end('erro');return;}
+    const inject = '<meta name="referrer" content="no-referrer"><script>' +
+      'window.__BM5_PRIVATE__=' + JSON.stringify({
+        romUrl:'/privado/rom', uploadUrl:'/privado?trocar=1',
+        romName:privRom.name}) + ';</script>';
+    html = html.includes('</head>') ?
+      html.replace('</head>', inject + '</head>') : inject + html;
+    res.writeHead(200, {...PRIV_HEADERS,
+      'Content-Type':'text/html; charset=utf-8'});
+    res.end(html);
+  });
+}
+
 const server = http.createServer((req, res) => {
   const url = new URL(req.url, 'http://x');
   // Health check / acordar o Render: responde sempre, com CORS pro site do Pages.
   if (url.pathname === '/healthz' || url.pathname === '/api/ping') {
     res.writeHead(200, {'Content-Type':'application/json',
       'Access-Control-Allow-Origin':'*','Cache-Control':'no-store'});
-    res.end(JSON.stringify({ok:true, service:'bomberman5-salas', rooms:rooms.size}));
+    res.end(JSON.stringify({ok:true, service:'bomberman5-salas', version:'2.1', rooms:rooms.size}));
     return;
   }
   // Lobby: lista das salas PÚBLICAS (privadas nunca aparecem aqui).
   if (url.pathname === '/api/rooms') {
     res.writeHead(200, {'Content-Type':'application/json',
       'Access-Control-Allow-Origin':'*','Cache-Control':'no-store'});
-    res.end(JSON.stringify({ok:true, rooms:publicRooms()}));
+    res.end(JSON.stringify({ok:true, version:'2.1', rooms:publicRooms()}));
     return;
+  }
+  if (url.pathname === '/privado' || url.pathname.startsWith('/privado/')) {
+    handlePrivate(req, res, url);return;
   }
   if (!PRIVATE) {
     // Render: só a página de status. Nenhum arquivo do repositório é servido.
@@ -91,9 +312,10 @@ const q=new URLSearchParams(location.search).get('code');if(q){document.getEleme
 
 /* ---------- WebSocket mínimo (sem dependências) ---------- */
 // Protocolo (mesmo do site): create/join -> created/joined/badCode/roster;
-// input/state/announce são retransmitidos pra sala; wantState pede o estado
-// ao dono da sala. Até 5 jogadores; do 6º em diante, fila de espectadores
-// que assume automaticamente quando alguém sai.
+// input vai como máscara completa (mask+seq, heartbeat do cliente) e o
+// estado do dono (autoritativo, gzip em pedaços gz/i/n) é retransmitido
+// pra sala; wantState pede o estado ao dono. Até 5 jogadores; do 6º em
+// diante, fila de espectadores que assume quando alguém sai.
 const rooms = new Map(); // code -> {code,name,public,members:[{id,name,ws,player}]} player 0..4 ou -1
 function publicRooms(){return [...rooms.values()].filter(r => r.public).map(r => ({
   code:r.code, name:r.name, host:r.members[0] ? r.members[0].name : '',
@@ -198,14 +420,38 @@ function handle(me, msg){
     return;}
   if (!me.room) return;
   if (msg.t === 'leave') {leaveRoom(me);return;}
+  if (msg.t === 'chat') { // bate-papo: jogador E fila conversam
+    const text = String(msg.text || '')
+      .replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 120);
+    if (!text) return;
+    const now = Date.now();
+    me.chatTimes = (me.chatTimes || []).filter(t => now - t < 10000);
+    if ((me.chatTimes.length && now - me.chatTimes[me.chatTimes.length - 1] < 600) ||
+        me.chatTimes.length >= 6) { // anti-flood: 1 a cada 0,6s, máx 6 em 10s
+      wsSend(me.ws, {t:'chatFlood'});return;}
+    me.chatTimes.push(now);
+    // repassa pra sala TODA (inclusive quem mandou) com nome e papel
+    broadcast(me.room, {t:'chat', text, name:me.name, player:me.player,
+      from:me.id, ts:now});
+    return;}
   if (msg.t === 'input') { // só jogador (0..4) manda input, e só do seu boneco
     if (me.player < 0 || msg.player !== me.player) return;
+    if (Number.isInteger(msg.mask) && msg.mask >= 0 && msg.mask <= 0xfff) {
+      // máscara completa dos 12 botões + sequência (formato novo, APK v2)
+      broadcast(me.room, {t:'input', player:msg.player, mask:msg.mask,
+        seq:Number.isInteger(msg.seq) ? msg.seq : undefined}, me.id);
+      return;}
     if (!Number.isInteger(msg.id) || msg.id < 0 || msg.id > 11) return;
     broadcast(me.room, {t:'input', player:msg.player, id:msg.id, down:!!msg.down}, me.id);
     return;}
-  if (msg.t === 'state' || msg.t === 'resync') { // estado do host: pra um ou pra todos
-    if (typeof msg.data !== 'string') return;
+  if (msg.t === 'state' || msg.t === 'resync') { // estado autoritativo: só o dono manda
+    if (me.room.members[0] !== me) return;
+    if (typeof msg.data !== 'string' || msg.data.length > 512 * 1024) return;
     const out = {t:'state', data:msg.data};
+    if (msg.gz) out.gz = 1;
+    if (Number.isInteger(msg.i) && Number.isInteger(msg.n) &&
+        msg.n > 0 && msg.n <= 200 && msg.i >= 0 && msg.i < msg.n) {
+      out.i = msg.i; out.n = msg.n;}
     if (msg.to) {const dest = me.room.members.find(m => m.id === msg.to);
       if (dest) wsSend(dest.ws, out);}
     else broadcast(me.room, out, me.id);
@@ -230,6 +476,8 @@ server.listen(PORT, () => {
     console.log('   Pra desligar: feche esta janela ou aperte Ctrl+C.');
   } else {
     console.log('💣 Servidor das salas do Bomberman 5 no ar na porta ' + PORT);
+    if (PRIV_ON) console.log('   🔐 Página privada ligada (PRIVATE_CODE definida)');
+    else if (PRIV_CODE) console.log('   ⚠️ PRIVATE_CODE curta demais (mín. 8): página privada DESLIGADA');
     console.log('   Status: /  •  Health check: /healthz  •  Salas: WebSocket');
   }
 });

@@ -4,13 +4,19 @@
 <title>💣 Super Bomberman 5 — online (traga sua ROM)</title>
 <style>
 *{box-sizing:border-box}html,body{margin:0;height:100%;background:#0b0b18;color:#fff;font-family:system-ui,sans-serif;overflow:hidden}
-#app{display:flex;flex-direction:column;height:100dvh}
-#bar{display:flex;gap:6px;align-items:center;padding:6px 8px;background:#14142a;flex-wrap:wrap;z-index:30}
-#bar b{color:#ffd23f;margin-right:4px}
+#app{position:relative;height:100dvh}
+#bar{position:absolute;top:0;left:0;right:0;display:flex;gap:4px;align-items:center;justify-content:center;padding:3px 6px;background:rgba(16,16,38,.82);z-index:30;transition:transform .25s ease,opacity .25s ease}
+#bar.hidden{transform:translateY(-110%);opacity:0;pointer-events:none}
+#bar b{color:#ffd23f;font-size:13px;margin-right:2px;white-space:nowrap}
+#bar button{padding:4px 8px;font-size:14px;border-radius:8px;line-height:1.25}
+#barHandle{position:absolute;top:0;left:50%;transform:translateX(-50%);z-index:31;background:rgba(16,16,38,.55);color:#ffd23f;border:none;border-radius:0 0 10px 10px;padding:0 16px 2px;font-size:12px;line-height:1.4;display:none}
 button{background:#23234a;color:#fff;border:1px solid #44447a;border-radius:10px;padding:8px 12px;font-size:15px;cursor:pointer}
+/* UM conjunto só de toque: o gamepad virtual do EmulatorJS fica DESLIGADO
+   (ele roubava o toque dos botões próprios e os inputs falhavam às vezes) */
+.ejs_virtualGamepad_parent,.ejs_virtualGamepad_open{display:none!important;pointer-events:none!important}
 button:active,button.on{background:#ffd23f;color:#111;font-weight:700}
-#stage{flex:1;position:relative;display:grid;place-items:center;background:radial-gradient(ellipse at 50% 120%,#3a1c5c,#0b0b18 70%);overflow:hidden}
-#gameWrap{position:relative;width:min(100%,calc((100dvh - 52px)*4/3));aspect-ratio:4/3;max-height:100%}
+#stage{position:absolute;inset:0;display:grid;place-items:center;background:radial-gradient(ellipse at 50% 120%,#3a1c5c,#0b0b18 70%);overflow:hidden}
+#gameWrap{position:relative}
 #game{width:100%;height:100%}
 #game canvas{width:100%!important;height:100%!important}
 #crt{position:absolute;inset:0;pointer-events:none;display:none;background:repeating-linear-gradient(0deg,rgba(0,0,0,.25) 0 2px,transparent 2px 4px);z-index:5}
@@ -21,26 +27,75 @@ input,select{font-size:18px;padding:10px;border-radius:10px;border:2px solid #44
 #roomCode{font-size:44px;letter-spacing:6px;color:#ffd23f;font-weight:800}
 .row{margin:10px 0}.small{font-size:13px;color:#bbb}
 #roster{text-align:left;margin:10px auto;max-width:340px;line-height:1.7}
-#touch{position:absolute;inset:auto 0 0 0;display:none;justify-content:space-between;padding:0 10px 14px;z-index:15;pointer-events:none}
+#touch{position:absolute;inset:auto 0 0 0;touch-action:none;display:none;justify-content:space-between;padding:0 10px 14px;z-index:15;pointer-events:none}
 #touch .cluster{display:grid;gap:6px;pointer-events:auto}
 #dpad{grid-template-columns:repeat(3,54px);grid-template-rows:repeat(3,54px)}
 #abxy{grid-template-columns:repeat(3,58px);grid-template-rows:repeat(3,58px)}
-.tbtn{border-radius:50%;background:rgba(35,35,74,.75);border:2px solid rgba(255,255,255,.4);color:#fff;font-size:17px;font-weight:700;touch-action:none;user-select:none;-webkit-user-select:none}
+.tbtn{border-radius:50%;padding:0;-webkit-tap-highlight-color:transparent;background:rgba(35,35,74,.75);border:2px solid rgba(255,255,255,.4);color:#fff;font-size:17px;font-weight:700;touch-action:none;user-select:none;-webkit-user-select:none}
 .tbtn.down{background:#ffd23f;color:#111}
-#toast{position:absolute;top:60px;left:50%;transform:translateX(-50%);background:rgba(0,0,0,.85);padding:10px 18px;border-radius:12px;z-index:40;display:none;font-size:16px}
-#panel{position:absolute;top:52px;right:8px;width:min(92vw,360px);max-height:calc(100dvh - 64px);overflow:auto;background:#14142af2;border:1px solid #44447a;border-radius:14px;padding:14px;z-index:35;display:none}
+#toast{position:absolute;top:44px;left:50%;transform:translateX(-50%);background:rgba(0,0,0,.85);padding:10px 18px;border-radius:12px;z-index:40;display:none;font-size:16px}
+#panel{position:absolute;top:40px;right:8px;width:min(92vw,360px);max-height:calc(100dvh - 52px);overflow:auto;background:#14142af2;border:1px solid #44447a;border-radius:14px;padding:14px;z-index:35;display:none}
 #panel h3{color:#ffd23f;margin:12px 0 6px}#panel .row{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
 .maprow{display:flex;justify-content:space-between;align-items:center;margin:4px 0;font-size:14px}
-@media (max-width:700px){#bar b{display:none}button{padding:7px 9px;font-size:14px}}
+@media (max-width:700px){#bar b{display:none}#bar button{padding:4px 6px;font-size:13px}}
+
+/* ===== foco visível (D-pad da TV / teclado / controle) ===== */
+button:focus,input:focus,select:focus,summary:focus,[tabindex]:focus{outline:4px solid #ffd23f;outline-offset:2px}
+button:focus,summary:focus,[tabindex]:focus{background:#ffd23f;color:#111;font-weight:700}
+summary{cursor:pointer;padding:10px;border-radius:10px;background:#23234a}
+.steps{background:#16162b;border:1px solid #44447a;border-radius:12px;padding:10px 14px;text-align:left;line-height:1.65}
+.joinPub{font-size:19px;padding:14px 22px;white-space:nowrap}
+/* ===== TV: legível de longe, sem toque, margem de overscan ===== */
+body.tv .screen{padding:4vh 5vw}
+body.tv .card{max-width:980px}
+body.tv h1{font-size:48px}body.tv h2{font-size:34px}
+body.tv .big{font-size:30px;padding:24px 28px;margin:12px 0}
+body.tv .small{font-size:19px}body.tv .steps{font-size:21px}
+body.tv button{font-size:22px;padding:14px 20px}
+body.tv input,body.tv select{font-size:26px;padding:16px}
+body.tv #roomCode{font-size:64px}
+body.tv #bar button{font-size:20px;padding:10px 14px}
+body.tv #bar b{font-size:18px}
+body.tv #panel{width:min(94vw,560px);font-size:19px}
+body.tv #touch,body.tv #btnTouch{display:none!important}
+body.tv button:focus,body.tv summary:focus,body.tv [tabindex]:focus{outline-width:6px}
+/* ===== MODO LEVE (PowerVR/GPU fraca/TV): nada de filtro, gradiente ou transição ===== */
+body.light,body.light #stage,body.light .screen{background:#000}
+body.light *{transition:none!important;animation:none!important;box-shadow:none!important}
+body.light #bar{background:#000;padding:2px 4px}
+body.light #bar b,body.light #btnSave,body.light #btnLoad,body.light #btnDub{display:none}
+body.light #panel{background:#111}
+body.light .steps{background:#111}
+body.light #game canvas{filter:none!important;image-rendering:pixelated!important}
+body.light #crt{display:none!important}
+body.light button:focus,body.light summary:focus,body.light [tabindex]:focus{outline:4px solid #ffd23f}
+
+/* ===== bate-papo da sala ===== */
+#chatPanel{position:absolute;right:8px;bottom:8px;width:min(94vw,340px);z-index:36;background:rgba(20,20,42,.96);border:1px solid #44447a;border-radius:14px;padding:10px;display:none}
+#chatPanel h3{color:#ffd23f;margin:2px 0 8px;font-size:17px}
+#chatMsgs{max-height:190px;overflow:auto;text-align:left;line-height:1.45;font-size:14px;margin-bottom:8px}
+#chatMsgs .who{color:#ffd23f;font-weight:700}
+#chatMsgs .role{color:#9ad;font-size:12px}
+#chatQuick{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px}
+#chatQuick button{padding:8px 12px;font-size:15px;border-radius:999px}
+#chatRow{display:flex;gap:6px}#chatInput{flex:1;min-width:0;font-size:16px;text-align:left}
+#btnChat{position:relative}
+#chatBadge{position:absolute;top:-6px;right:-6px;background:#e63946;color:#fff;border-radius:999px;font-size:11px;padding:1px 6px;display:none}
+body.tv #chatPanel{width:min(94vw,500px);right:3vw;bottom:3vh}
+body.tv #chatMsgs{font-size:19px;max-height:300px}
+body.tv #chatQuick button{font-size:21px;padding:14px 20px}
+body.tv #chatInput{font-size:22px}
+body.light #chatPanel{background:#111}
 </style></head><body>
 <div id="app">
  <div id="bar"><b>💣 Bomberman 5</b>
   <button id="btnPause">⏸️</button><button id="btnSound">🔊</button>
-  <button id="btnSave">💾 Salvar</button><button id="btnLoad">📂 Carregar</button>
-  <button id="btnSync" style="display:none">🔄 Sincronizar</button>
-  <button id="btnTouch">👆 Toque</button><button id="btnDub">🎙️ Dublagem</button>
-  <button id="btnSettings">⚙️ Ajustes</button><button id="btnFull">⛶ Tela cheia</button>
+  <button id="btnSave" title="Salvar estado">💾</button><button id="btnLoad" title="Carregar estado">📂</button>
+  <button id="btnSync" style="display:none" title="Sincronizar">🔄</button>
+  <button id="btnTouch" title="Botões de toque liga/desliga">👆</button><button id="btnDub" title="Dublagem">🎙️</button><button id="btnChat" title="Bate-papo da sala">💬<span id="chatBadge"></span></button>
+  <button id="btnSettings" title="Ajustes">⚙️</button><button id="btnFull" title="Tela cheia">⛶</button>
  </div>
+ <button id="barHandle" title="Mostrar barra">⌄</button>
  <div id="stage">
   <div id="gameWrap"><div id="game"></div><div id="crt"></div></div>
   <div id="touch">
@@ -60,32 +115,33 @@ input,select{font-size:18px;padding:10px;border-radius:10px;border:2px solid #44
   <div class="screen" id="menuScreen"><div class="card">
     <div style="font-size:70px">💣</div><h1>Super Bomberman 5</h1>
     <p class="small">🌐 Site público <b>sem ROM</b>: cada jogador carrega a <b>própria ROM</b> do aparelho.<br>O arquivo fica só no seu navegador — nunca é enviado pra lugar nenhum.</p>
-    <div class="row"><label class="big" style="display:block;background:#23234a;border:2px dashed #ffd23f;cursor:pointer">
+    <div class="row"><label class="big" id="romPick" tabindex="0" role="button" style="display:block;background:#23234a;border:2px dashed #ffd23f;cursor:pointer">
       📂 <span id="romLabel">Escolher minha ROM (.smc, .sfc ou .zip)</span>
       <input type="file" id="romFile" accept=".smc,.sfc,.zip" style="display:none"></label></div>
     <p class="small" id="romStatus">⚠️ Escolha a ROM primeiro pra poder jogar.</p>
     <button class="big" id="btnOffline">🎮 MODO OFFLINE<br><span class="small">até 4 controles no mesmo aparelho</span></button>
-    <button class="big" id="btnOnline">🌐 MODO ONLINE<br><span class="small">batalha até 5 jogadores, sala pública ou privada com código</span></button>
-    <p class="small">Celular, iPhone, PC e Android TV — controle físico, teclado ou toque.</p>
+    <button class="big" id="btnOnline">🌐 ONLINE<br><span class="small">batalha até 5 jogadores, sala pública ou privada com código</span></button>
+    <p class="small">Celular, iPhone, PC e Android TV — controle físico, teclado ou toque.<br>Na TV: navegue com as setas do controle e confirme com OK.</p>
+    <p class="small" id="perfInfo"></p>
   </div></div>
 
   <div class="screen" id="onlineScreen" style="display:none"><div class="card">
     <h1>🌐 Batalha online</h1>
-    <div class="row">Seu nome: <input id="myName" maxlength="20" placeholder="Seu nome" style="width:200px"></div>
-    <div class="row">🌐 Servidor da sala (já vem preenchido):<br>
-    <input id="serverAddr" placeholder="https://super-bomberman-5-salas.onrender.com" style="width:min(420px,90vw);font-size:15px"></div>
-    <p class="small">O servidor oficial já tá aí — não precisa colar nada. 🎉<br>
-    No plano grátis ele dorme após 15 min sem uso e leva ~1 min pra acordar na primeira vez.</p>
-    <h2>🌍 Salas públicas</h2>
+    <div class="steps"><b>Como jogar (3 toques):</b><br>
+    1️⃣ Entre numa <b>sala pública</b> da lista — ou <b>crie a sua</b> (pública ou privada com código).<br>
+    2️⃣ Todo mundo carrega a <b>mesma ROM</b> no próprio aparelho.<br>
+    3️⃣ Quem criou aperta <b>▶️ ENTRAR NO JOGO</b>. Até 5 jogadores + fila.</div>
+    <div class="row">Seu nome: <input id="myName" maxlength="20" placeholder="Seu nome" style="width:220px"></div>
+    <h2>🌍 Salas públicas <span class="small">(a lista atualiza sozinha)</span></h2>
     <div id="lobby"><p class="small">Procurando salas públicas…</p></div>
     <button id="btnRefreshLobby">🔄 Atualizar lista</button>
-    <h2>🏠 Criar sua sala</h2>
-    <div class="row">Nome da sala: <input id="roomName" maxlength="30" placeholder="Ex.: Batalha da galera" style="width:220px"></div>
-    <button class="big" id="btnCreatePublic">🌍 CRIAR SALA PÚBLICA<br><span class="small">aparece na lista, qualquer um entra sem código</span></button>
-    <button class="big" id="btnCreate">🔐 CRIAR SALA PRIVADA<br><span class="small">só entra quem tiver o código</span></button>
-    <div class="row">— ou entre na sala privada com o código que te passaram —</div>
-    <div class="row"><input id="joinCode" maxlength="6" placeholder="CÓDIGO" style="width:180px;text-transform:uppercase;letter-spacing:4px">
-    <button id="btnJoin" style="font-size:18px;padding:10px 18px">🔑 Entrar</button></div>
+    <h2>🏠 Criar sala</h2>
+    <div class="row">Nome da sala: <input id="roomName" maxlength="30" placeholder="Ex.: Batalha da galera" style="width:260px"></div>
+    <button class="big" id="btnCreatePublic">🌍 Criar sala PÚBLICA<br><span class="small">aparece na lista aí em cima, qualquer um entra sem código</span></button>
+    <button class="big" id="btnCreate">🔐 Criar sala PRIVADA<br><span class="small">só entra quem tiver o código de 6 caracteres</span></button>
+    <h2>🔑 Entrar com código</h2>
+    <div class="row"><input id="joinCode" maxlength="6" placeholder="CÓDIGO" style="width:200px;text-transform:uppercase;letter-spacing:4px">
+    <button id="btnJoin" class="joinPub">🔑 Entrar com código</button></div>
     <div id="roomInfo" style="display:none">
       <div class="row" id="roomCodeLabel">Código da sala (passa só pra quem vai jogar):</div>
       <div id="roomCode">------</div>
@@ -96,16 +152,38 @@ input,select{font-size:18px;padding:10px;border-radius:10px;border:2px solid #44
       <button id="btnLeave">🚪 Sair da sala</button>
     </div>
     <p id="netMsg" class="small"></p>
-    <button id="btnBackMenu">⬅️ Voltar</button>
+    <button id="btnBackMenu" class="big">⬅️ Voltar</button>
+    <details class="row"><summary>⚙️ Servidor das salas (já vem preenchido — não precisa mexer)</summary>
+    <div class="row"><input id="serverAddr" placeholder="https://super-bomberman-5-salas.onrender.com" style="width:min(420px,90vw);font-size:15px"></div>
+    <p class="small">O servidor oficial já tá aí — não precisa colar nada. 🎉<br>
+    No plano grátis ele dorme após 15 min sem uso e leva ~1 min pra acordar na primeira vez.</p></details>
   </div></div>
 
+  <div id="chatPanel">
+    <h3>💬 Bate-papo da sala</h3>
+    <div id="chatMsgs"><p class="small">Nenhuma mensagem ainda. Manda um "Boa!" aí 👇</p></div>
+    <div id="chatQuick">
+      <button data-chat="Boa!">Boa!</button><button data-chat="kkk">kkk</button>
+      <button data-chat="Espera aí">Espera aí</button><button data-chat="Bora outra!">Bora outra!</button>
+      <button data-chat="GG!">GG!</button><button data-chat="Valeu!">Valeu!</button>
+    </div>
+    <div id="chatRow"><input id="chatInput" maxlength="120" placeholder="Escreve aqui…">
+    <button id="btnChatSend">Enviar</button></div>
+    <p class="small">Quem tá na fila também conversa. Na TV, navegue nas frases com as setas e aperte OK.</p>
+  </div>
+
   <div id="panel">
+    <h3>⚡ Modo leve (desempenho)</h3><div class="row" id="perfModes">
+      <button data-perf="auto">Automático</button><button data-perf="on">Ligado</button><button data-perf="off">Desligado</button></div>
+    <p class="small" id="perfStatus">Detectando aparelho…</p>
+    <p class="small">Ligado: sem filtro na tela, jogo no máximo 1280×720 e HUD mínima — pra tablet/TV fraca rodar liso. Aparelho forte mantém o visual HD.</p>
     <h3>🎨 Gráfico (4K leve)</h3><div class="row" id="filters">
       <button data-f="hd">✨ HD cores vivas</button><button data-f="sharp">🔲 Nítido</button>
       <button data-f="crt">📺 CRT</button><button data-f="none">Sem filtro</button></div>
     <h3>📺 Proporção da tela do jogo</h3><div class="row" id="aspects">
-      <button data-a="4:3">Original 4:3</button><button data-a="16:9">16:9</button>
-      <button data-a="stretch">Esticar tudo</button><button data-a="full">Tela cheia (zoom)</button></div>
+      <button data-a="fit">Encaixar inteiro</button><button data-a="4:3">Original 4:3</button><button data-a="16:9">16:9</button>
+      <button data-a="stretch">Esticar tudo</button><button data-a="full">Tela cheia</button></div>
+    <p class="small">Nenhum modo corta o jogo: "Encaixar inteiro" mostra tudo sem deformar.</p>
     <h3>🎙️ Dublagem (locução pt-BR)</h3><div class="row">
       <button id="dubToggle">Ligada</button>
       <button data-say="Preparar... lutem!">▶️ Lutem!</button>
@@ -131,7 +209,185 @@ const ACTIONS=[['up','⬆️ Cima',4],['down','⬇️ Baixo',5],['left','⬅️ 
  ['a','🅰️ A (bomba)',8],['b','🅱️ B',0],['x','❌ X',9],['y','🟡 Y',1],['start','▶️ START',3],['select','SELECT',2],['l','L',10],['r','R',11]];
 const ID2ACTION={};ACTIONS.forEach(([k,,id])=>ID2ACTION[id]=k);
 let mode=null,booted=false,paused=false,muted=false;
-const net={peer:null,conn:null,conns:{},ws:null,myId:null,myPlayer:-1,members:[],code:null,isHost:false};
+const net={peer:null,conn:null,conns:{},ws:null,myId:null,myPlayer:-1,members:[],code:null,isHost:false,
+  localMask:0,netMasks:[0,0,0,0,0],seq:0,lastSeq:{},awaitingState:false,syncBusy:false,stateBuf:null,rosterKey:''};
+/* ================= desempenho: modo leve + TV =================
+   Tablet fraco/TV (PowerVR e afins) sofre com filtro CSS em tela cheia,
+   gradiente, transição e canvas gigante. O modo leve corta tudo isso;
+   aparelho forte mantém o HD. Manual em ⚙️ Ajustes (Automático/Ligado/
+   Desligado, salvo). ?leve=on|off|auto e ?tv=1 existem pra suporte/teste. */
+const PRIV=window.__BM5_PRIVATE__||null; // página privada: ROM vem do servidor (sem link na página pública)
+const perf={mode:'auto',light:false,isTV:false,renderer:'',memory:navigator.deviceMemory||null,
+  cores:navigator.hardwareConcurrency||null,reasons:[],autoLight:false,fpsLight:false,fpsBad:0,
+  stats:null,polls:0,diagWrites:0,lobbyMs:0,probeTimer:null};
+function weakRenderer(r){r=String(r||'');
+  return /powervr/i.test(r)||/videocore/i.test(r)||/adreno\D*[34]\d\d/i.test(r)||
+    /mali\D*(4\d\d|t6\d\d|t7\d\d|t8\d\d|g31|g51)\b/i.test(r)}
+function gpuRenderer(){try{const c=document.createElement('canvas');
+  const gl=c.getContext('webgl')||c.getContext('experimental-webgl');if(!gl)return '';
+  const ext=gl.getExtension('WEBGL_debug_renderer_info');
+  const r=ext?gl.getParameter(ext.UNMASKED_RENDERER_WEBGL):gl.getParameter(gl.RENDERER);
+  const lose=gl.getExtension('WEBGL_lose_context');if(lose)lose.loseContext();
+  return String(r||'')}catch(e){return ''}}
+function detectTV(){const ua=navigator.userAgent||'';
+  if(/[?&]tv=1\b/.test(location.search))return true;
+  if(/smart-?tv|leanback|tizen|webos|android tv|googletv|google tv|appletv|hbbtv|viera|netcast|bravia|crkey/i.test(ua))return true;
+  const noTouch=!('ontouchstart'in window)&&!(navigator.maxTouchPoints>0);
+  const big=Math.max(screen.width,screen.height)>=1280&&Math.min(screen.width,screen.height)>=720;
+  const desktop=/windows|macintosh|x11|linux x86_64|cros/i.test(ua); // PC forte não é TV
+  const noPointer=!!(window.matchMedia&&((matchMedia('(pointer:none)').matches)||matchMedia('(hover:none)').matches));
+  return !!(noTouch&&big&&!desktop&&(noPointer||/android/i.test(ua)))}
+function classifyPerf(o){let score=0;const reasons=[];
+  if(weakRenderer(o.renderer)){score+=3;reasons.push('GPU fraca')}
+  if(o.isTV){score+=3;reasons.push('TV detectada')}
+  if(o.memory&&o.memory<=2){score+=2;reasons.push('pouca RAM ('+o.memory+' GB)')}
+  else if(o.memory&&o.memory<=3){score+=1;reasons.push('RAM de '+o.memory+' GB')}
+  if(o.cores&&o.cores<=2){score+=2;reasons.push('só '+o.cores+' núcleos')}
+  else if(o.cores&&o.cores<=4){score+=1;reasons.push(o.cores+' núcleos')}
+  return {light:score>=3,score,reasons}}
+function paintPerf(){
+  $$('#perfModes button').forEach(b=>b.classList.toggle('on',b.dataset.perf===perf.mode));
+  const fps=perf.stats?(' • fps medido: '+perf.stats.fps+' (p95 '+perf.stats.p95Ms+' ms)'):'';
+  const why=perf.mode==='auto'?(perf.reasons.length?perf.reasons.join(', '):'aparelho forte'):'escolha manual';
+  const st=$('#perfStatus');if(st)st.textContent='Modo leve '+(perf.light?'LIGADO ⚡':'desligado')+
+    ' ('+(perf.mode==='auto'?'automático: '+why:why)+') • GPU: '+(perf.renderer||'desconhecida').slice(0,60)+
+    ' • RAM: '+(perf.memory?perf.memory+' GB':'?')+' • núcleos: '+(perf.cores||'?')+
+    ' • TV: '+(perf.isTV?'sim':'não')+fps;
+  const info=$('#perfInfo');if(info)info.textContent=perf.light?
+    '⚡ Modo leve ligado ('+why+') pra rodar liso neste aparelho. Mudar: ⚙️ Ajustes.':
+    (perf.isTV?'📺 Modo TV: setas do controle navegam, OK confirma, Voltar sai.':'');}
+function applyPerf(){
+  perf.light=perf.mode==='on'||(perf.mode==='auto'&&(perf.autoLight||perf.fpsLight));
+  document.body.classList.toggle('light',perf.light);
+  document.body.classList.toggle('tv',perf.isTV);
+  try{applyFilter(store.get('filter','hd'),true)}catch(e){}
+  try{applyAspect(store.get('aspect','fit'))}catch(e){}
+  if(window.__dubReady)syncDubDefault();
+  if(window.__touchReady)maybeTouch();
+  paintPerf();}
+function setPerfMode(m,announceIt){
+  if(m!=='auto'&&m!=='on'&&m!=='off')return;
+  perf.mode=m;store.set('perf',m);applyPerf();
+  if(announceIt)toast(m==='on'?'⚡ Modo leve LIGADO':m==='off'?'✨ Modo leve desligado (visual HD)':
+    '⚡ Modo leve automático: '+(perf.light?'ligado neste aparelho':'desligado, aparelho forte'));
+  scheduleProbe(1500);}
+$$('#perfModes button').forEach(b=>b.onclick=()=>setPerfMode(b.dataset.perf,true));
+/* medição de fps (frame pacing): rajadas curtas, sem loop permanente.
+   p95 ruim em 2 rajadas seguidas no automático liga o leve e avisa. */
+function frameStats(deltas){const d=deltas.filter(x=>x>0&&x<250).sort((a,b)=>a-b);
+  if(d.length<20)return null;
+  const avg=d.reduce((a,v)=>a+v,0)/d.length;
+  const p95=d[Math.min(d.length-1,Math.floor(d.length*0.95))];
+  return {samples:d.length,fps:Math.round(10000/avg)/10,avgMs:Math.round(avg*10)/10,
+    p95Ms:Math.round(p95*10)/10,slowPct:Math.round(100*d.filter(x=>x>33).length/d.length)}}
+function evaluateFrames(deltas){const st=frameStats(deltas);if(!st)return null;
+  perf.stats=st;
+  const bad=st.p95Ms>=34&&st.fps<45;
+  if(bad&&perf.mode==='auto'&&!perf.light){perf.fpsBad++;
+    if(perf.fpsBad>=2){perf.fpsLight=true;applyPerf();
+      toast('⚡ Aparelho sofrendo ('+st.fps+' fps) — modo leve ligado pra rodar liso. Mudar: ⚙️ Ajustes.')}}
+  else if(!bad)perf.fpsBad=0;
+  paintPerf();return st}
+function probeOnce(frames){frames=frames||90;return new Promise(res=>{
+  const ds=[];let last=performance.now(),n=0;
+  function step(t){ds.push(t-last);last=t;
+    if(++n<frames&&!document.hidden)requestAnimationFrame(step);
+    else res(evaluateFrames(ds.slice(1)))}
+  requestAnimationFrame(step)})}
+function scheduleProbe(delay){clearTimeout(perf.probeTimer);
+  if(perf.mode!=='auto'||perf.light)return; // já leve: zero custo de medição
+  perf.probeTimer=setTimeout(async()=>{
+    if(document.hidden)return scheduleProbe(5000);
+    await probeOnce(90);
+    scheduleProbe(perf.fpsBad?2500:12000)},delay)}
+(function initPerf(){
+  const q=new URLSearchParams(location.search).get('leve');
+  perf.mode=(q==='on'||q==='off'||q==='auto')?q:store.get('perf','auto');
+  if(perf.mode!=='on'&&perf.mode!=='off')perf.mode='auto';
+  perf.renderer=gpuRenderer();perf.isTV=detectTV();
+  const c=classifyPerf(perf);perf.autoLight=c.light;perf.reasons=c.reasons;
+  applyPerf();scheduleProbe(4000);})();
+
+/* ================= navegação D-pad (TV/controle/teclado) =================
+   Setas movem o foco (espacial) nos menus, Enter/OK confirma,
+   Escape/Backspace/Voltar sai. No jogo (sem menu aberto) as setas
+   continuam sendo o controle do Jogador 1. */
+function chatOpen(){const c=$('#chatPanel');return !!c&&c.style.display==='block'}
+function overlayOpen(){return $('#menuScreen').style.display!=='none'||
+  $('#onlineScreen').style.display!=='none'||$('#panel').style.display==='block'||chatOpen()}
+function focusables(){const roots=[];
+  if(chatOpen())roots.push($('#chatPanel'));
+  if($('#panel').style.display==='block')roots.push($('#panel'));
+  if($('#onlineScreen').style.display!=='none')roots.push($('#onlineScreen'));
+  else if($('#menuScreen').style.display!=='none')roots.push($('#menuScreen'));
+  roots.push($('#bar'));
+  const seen=new Set(),out=[];
+  roots.forEach(r=>{if(!r)return;
+    r.querySelectorAll('button,input,select,summary,[tabindex="0"]').forEach(el=>{
+      if(seen.has(el)||el.disabled||el.classList.contains('tbtn'))return;
+      if(!el.getClientRects().length)return;
+      const cs=getComputedStyle(el);
+      if(cs.display==='none'||cs.visibility==='hidden')return;
+      seen.add(el);out.push(el)})});
+  return out}
+function focusEl(el){if(!el)return false;
+  try{el.focus({preventScroll:true})}catch(e){el.focus()}
+  try{el.scrollIntoView({block:'nearest',inline:'nearest'})}catch(e){}
+  return true}
+function moveFocus(dir){const els=focusables();if(!els.length)return false;
+  const cur=document.activeElement;
+  if(!els.includes(cur))return focusEl(els[0]);
+  const r=cur.getBoundingClientRect(),cx=r.left+r.width/2,cy=r.top+r.height/2;
+  let best=null,bestScore=Infinity;
+  els.forEach(el=>{if(el===cur)return;
+    const b=el.getBoundingClientRect(),dx=(b.left+b.width/2)-cx,dy=(b.top+b.height/2)-cy;
+    const primary=dir==='left'?-dx:dir==='right'?dx:dir==='up'?-dy:dy;
+    if(primary<=4)return;
+    const perp=Math.abs(dir==='left'||dir==='right'?dy:dx);
+    const score=primary+perp*2.5;
+    if(score<bestScore){bestScore=score;best=el}});
+  return best?focusEl(best):true} // sem vizinho na direção: fica onde está
+function goBack(){
+  if(chatOpen()){toggleChat(false);focusEl($('#btnChat'));return}
+  if($('#panel').style.display==='block'){$('#panel').style.display='none';focusEl($('#btnSettings'));showBar();return}
+  if($('#onlineScreen').style.display!=='none'){$('#btnBackMenu').click();focusEl($('#btnOnline'));return}
+  if($('#menuScreen').style.display==='none')showBar();}
+const BACK_KEYS=['Escape','BrowserBack','GoBack','XF86Back'];
+addEventListener('keydown',e=>{
+  if(typeof capturing!=='undefined'&&capturing)return; // mapeamento manual tem prioridade
+  const tag=(e.target&&e.target.tagName)||'';
+  const inField=tag==='INPUT'||tag==='SELECT'||tag==='TEXTAREA';
+  const isBack=BACK_KEYS.includes(e.key)||e.keyCode===461||e.keyCode===10009||
+    (e.key==='Backspace'&&!inField);
+  if(isBack&&(overlayOpen()||$('#menuScreen').style.display==='none')){
+    e.preventDefault();e.stopPropagation();goBack();return}
+  if(!overlayOpen())return; // jogando: setas/Enter são do jogo
+  const dirs={ArrowUp:'up',ArrowDown:'down',ArrowLeft:'left',ArrowRight:'right'};
+  if(dirs[e.key]){
+    if(tag==='SELECT')return;
+    if(inField&&(e.key==='ArrowLeft'||e.key==='ArrowRight'))return; // cursor no texto
+    e.preventDefault();e.stopPropagation();moveFocus(dirs[e.key]);return}
+  if(e.key==='Enter'||e.key==='NumpadEnter'){
+    e.stopPropagation(); // Enter nos menus nunca vira START do jogo
+    if(e.target.id==='chatInput'){e.preventDefault();sendChat($('#chatInput').value);return}
+    if(e.target.id==='joinCode'){e.preventDefault();$('#btnJoin').click();return}
+    if(inField){e.preventDefault();moveFocus('down');return}
+    if(document.activeElement&&document.activeElement.id==='romPick'){
+      e.preventDefault();$('#romFile').click();return}
+    const el=document.activeElement;
+    if(el&&(el.tagName==='BUTTON'||el.tagName==='SUMMARY')){
+      e.preventDefault();if(!e.repeat)el.click()} // OK da TV: ativa na mão (nem todo navegador gera clique)
+    return}
+  if(e.key===' '&&!inField){e.stopPropagation();e.preventDefault();
+    const el=document.activeElement;
+    if(el&&el.tagName==='BUTTON'&&!e.repeat)el.click()} // Espaço nos menus não vira START do P2
+},true);
+addEventListener('keyup',e=>{
+  if(!overlayOpen())return;
+  if(['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Enter',' '].includes(e.key))
+    e.stopPropagation();
+},true);
+
 /* Endereço padrão do servidor das salas (Render). Depois de subir no Render,
    cola o endereço aqui pra todo mundo já entrar sem digitar — ou usa o campo
    na tela / o link com ?server=https://seu-servidor.onrender.com */
@@ -146,9 +402,34 @@ function setLocal(player,id,down){
   if(mode==='online'){
     if(player!==net.myPlayer)return; // online: só mando o meu boneco
     applyInput(player,id,down);
-    sendNet({t:'input',player,id,down});
+    if(down)net.localMask|=(1<<id);else net.localMask&=~(1<<id);
+    sendLocalMask();
   }else applyInput(player,id,down);
 }
+/* Online autoritativo (mesma solução do APK v2): o dono da sala manda
+   o estado completo a cada 1,5s; inputs vão como máscara completa com
+   heartbeat de 300ms. Sem isso cada núcleo roda sua partida e dessincroniza
+   (parece controle/tela trocados). */
+function sendLocalMask(){
+  if(mode!=='online'||net.myPlayer<0)return;
+  if(!(net.ws&&net.ws.readyState===1)&&!net.peer)return;
+  sendNet({t:'input',player:net.myPlayer,mask:net.localMask,seq:++net.seq});}
+setInterval(()=>sendLocalMask(),300);
+function applyNetMask(player,mask){
+  net.netMasks[player]=mask;
+  for(let id=0;id<=11;id++)applyInput(player,id,!!(mask&(1<<id)));}
+function clearNetInputs(){
+  for(let pl=0;pl<5;pl++)applyNetMask(pl,0);
+  net.localMask=0;net.lastSeq={};
+  for(let pl=0;pl<5;pl++)for(const id in localState[pl])localState[pl][id]=false;}
+function reapplyHeldInputs(){
+  for(let pl=0;pl<5;pl++){
+    const mask=pl===net.myPlayer?net.localMask:net.netMasks[pl];
+    for(let id=0;id<=11;id++)applyInput(pl,id,!!(mask&(1<<id)));}}
+setInterval(()=>{
+  if(mode==='online'&&net.isHost&&booted&&net.members.length>1)
+    sendState(null,true);
+},1500);
 /* ---------- emulador ---------- */
 window.EJS_player='#game';window.EJS_core='snes';
 window.EJS_gameName='Super Bomberman 5';window.EJS_pathtodata='https://cdn.emulatorjs.org/stable/data/';
@@ -161,22 +442,51 @@ window.EJS_defaultControls={
  1:{0:{value:'g'},1:{value:'f'},2:{value:'v'},3:{value:'space'},4:{value:'w'},5:{value:'s'},6:{value:'a'},7:{value:'d'},8:{value:'h'},9:{value:'t'},10:{value:'r'},11:{value:'y'}},
  2:{},3:{},4:{}};
 window.EJS_Buttons={playPause:false,restart:false,mute:false,settings:false,fullscreen:false,saveState:false,loadState:false,screenRecord:false,gamepad:false,cheat:false,volume:false,saveSavFiles:false,loadSavFiles:false,quickSave:false,quickLoad:false,screenshot:false,cacheManager:false,exitEmulation:false};
-window.EJS_onGameStart=()=>{booted=true;toast('👆 Se a tela ficar preta, toque nela pra começar!');announce('Preparar... lutem!')};
+window.EJS_onGameStart=()=>{booted=true;
+  try{const e=window.EJS_emulator;if(e&&e.toggleVirtualGamepad)e.toggleVirtualGamepad(false)}catch(x){}toast('👆 Se a tela ficar preta, toque nela pra começar!');announce('Preparar... lutem!');scheduleProbe(3000)};
 let romUrl=null,romName='';
-function requireRom(){if(romUrl)return true;toast('📂 Escolha sua ROM primeiro!');$('#menuScreen').style.display='grid';$('#onlineScreen').style.display='none';return false}
+function requireRom(){if(romUrl)return true;
+  toast(PRIV?'⏳ A ROM da página privada ainda tá carregando…':'📂 Escolha sua ROM primeiro!');
+  if(!PRIV){$('#menuScreen').style.display='grid';$('#onlineScreen').style.display='none'}
+  return false}
+if(PRIV){ // mesmo jogo/online, só pula a etapa de escolher a ROM (TV sem arquivo)
+  $('#romPick').style.display='none';
+  $('#romStatus').textContent='⏳ Carregando a ROM guardada no servidor…';
+  fetch(PRIV.romUrl,{credentials:'same-origin',cache:'no-store'})
+    .then(r=>{if(!r.ok)throw new Error(r.status);return r.blob()})
+    .then(b=>{romUrl=URL.createObjectURL(b);romName=PRIV.romName||'ROM';
+      $('#romStatus').innerHTML='✅ ROM pronta (<b></b>) — é só escolher o modo!';
+      $('#romStatus b').textContent=romName;
+      if(mode==='online'&&net.code){$('#menuScreen').style.display='none';
+        $('#onlineScreen').style.display='grid';focusEl($('#btnPlayOnline'))}})
+    .catch(()=>{$('#romStatus').innerHTML='😕 Não achei a ROM no servidor (ele pode ter dormido/reiniciado e esquecido). '+
+      '<a href="'+PRIV.uploadUrl+'" style="color:#ffd23f">Enviar a ROM de novo</a>'});
+  const trocar=document.createElement('p');trocar.className='small';
+  trocar.innerHTML='<a style="color:#9ad" href="'+PRIV.uploadUrl+'">Enviar outra ROM pro servidor</a>';
+  $('#menuScreen .card').appendChild(trocar);
+}
 $('#romFile').addEventListener('change',e=>{const f=e.target.files[0];if(!f)return;
   if(romUrl)URL.revokeObjectURL(romUrl);
   romUrl=URL.createObjectURL(f);romName=f.name;
   $('#romLabel').textContent='✅ '+f.name;
   $('#romStatus').innerHTML='ROM pronta! 🎉 Ela fica só no seu aparelho. Agora escolha o modo:';
-  toast('ROM carregada: '+f.name)});
+  toast('ROM carregada: '+f.name);
+  if(mode==='online'&&net.code){$('#menuScreen').style.display='none';
+    $('#onlineScreen').style.display='grid';focusEl($('#btnPlayOnline'))}});
 function startGame(){if(booted||!requireRom())return;window.EJS_gameUrl=romUrl;
   const s=document.createElement('script');s.src='https://cdn.emulatorjs.org/stable/data/loader.js';document.body.appendChild(s)}
 /* ---------- menu / modos ---------- */
-$('#btnOffline').onclick=()=>{if(!requireRom())return;mode='offline';$('#menuScreen').style.display='none';startGame();maybeTouch()};
-$('#btnOnline').onclick=()=>{mode='online';$('#menuScreen').style.display='none';$('#onlineScreen').style.display='grid';refreshLobby()};
-$('#btnBackMenu').onclick=()=>{$('#onlineScreen').style.display='none';$('#menuScreen').style.display='grid';mode=null};
-$('#btnPlayOnline').onclick=()=>{if(!requireRom())return;$('#onlineScreen').style.display='none';$('#btnSync').style.display='';startGame();maybeTouch()};
+$('#btnOffline').onclick=()=>{if(!requireRom())return;mode='offline';$('#menuScreen').style.display='none';stopLobbyPoll();startGame();maybeTouch()};
+$('#btnOnline').onclick=()=>{mode='online';$('#menuScreen').style.display='none';$('#onlineScreen').style.display='grid';
+  refreshLobby();startLobbyPoll();
+  if(perf.isTV)focusEl(document.querySelector('[data-joinpub]')||$('#btnCreatePublic'))};
+$('#btnBackMenu').onclick=()=>{stopLobbyPoll();$('#onlineScreen').style.display='none';$('#menuScreen').style.display='grid';mode=null};
+$('#btnPlayOnline').onclick=()=>{if(!requireRom())return;stopLobbyPoll();$('#onlineScreen').style.display='none';$('#btnSync').style.display='';startGame();maybeTouch();
+  if(!net.isHost&&(net.ws||net.peer)){
+    net.awaitingState=true;
+    const e=window.EJS_emulator;if(e&&e.pause)e.pause();
+    sendNet({t:'wantState'});
+    toast('🔄 Sincronizando com a sala…');}};
 /* ---------- rede / sala ----------
    Dois jeitos, mesmo protocolo de mensagens:
    1) Com endereço de servidor (Render): WebSocket no servidor das salas —
@@ -205,7 +515,7 @@ function serverAddr(){
 }
 (function initServerField(){
   const q=new URLSearchParams(location.search).get('server');
-  $('#serverAddr').value=q||store.get('server','')||DEFAULT_SERVER;
+  $('#serverAddr').value=q||(PRIV?location.origin:'')||store.get('server','')||DEFAULT_SERVER;
   $('#serverAddr').addEventListener('change',()=>store.set('server',$('#serverAddr').value.trim()));
 })();
 /* conecta no servidor das salas (acorda o Render antes) e manda create/join */
@@ -237,22 +547,45 @@ function assignPlayers(){
 }
 /* ---------- lobby das salas públicas ---------- */
 function esc(s){return String(s||'').replace(/</g,'&lt;')}
-async function refreshLobby(){
-  const box=$('#lobby');if(!box)return;
+let lobbyBusy=false,lobbySig=null,lobbyTimer=null,lobbyOpenedAt=0;
+async function refreshLobby(opts){
+  const quiet=!!(opts&&opts.quiet);
+  const box=$('#lobby');if(!box||lobbyBusy)return;
   const base=serverAddr();
-  if(!base){box.innerHTML='<p class="small">Salas públicas precisam do servidor preenchido aí em cima.</p>';return}
+  if(!base){box.innerHTML='<p class="small">Salas públicas precisam do servidor preenchido aí embaixo (⚙️ Servidor).</p>';return}
   const httpBase=/^https?:\/\//i.test(base)?base:'https://'+base;
-  box.innerHTML='<p class="small">🌐 Procurando salas públicas… (se o servidor tiver dormindo, leva ~1 min)</p>';
+  if(!quiet&&!lobbySig)box.innerHTML='<p class="small">🌐 Procurando salas públicas… (se o servidor tiver dormindo, leva ~1 min)</p>';
+  lobbyBusy=true;
   try{
     const r=await fetch(httpBase+'/api/rooms',{cache:'no-store'});
     const d=await r.json();const list=d.rooms||[];
+    const sig=list.map(rm=>rm.code+':'+rm.players+'/'+rm.total+':'+rm.name).join('|');
+    if(sig===lobbySig)return; // nada mudou: nem mexe no DOM (foco do D-pad fica)
+    lobbySig=sig;
+    const focusedCode=document.activeElement&&document.activeElement.dataset?
+      document.activeElement.dataset.joinpub:null;
     if(!list.length){box.innerHTML='<p class="small">Nenhuma sala pública aberta agora 😴<br>Cria a sua aí embaixo e chama a galera!</p>';return}
     box.innerHTML=list.map(rm=>'<div class="row" style="display:flex;justify-content:space-between;align-items:center;gap:10px;background:#23234a;border-radius:12px;padding:10px 14px;margin:6px 0">'+
       '<div style="text-align:left"><b>'+esc(rm.name)+'</b><br><span class="small">dono: '+esc(rm.host)+' • 🎮 '+rm.players+'/5 jogadores'+(rm.total>5?' • 👀 '+(rm.total-5)+' na fila':'')+'</span></div>'+
-      '<button data-joinpub="'+esc(rm.code)+'" style="font-size:17px;padding:10px 16px">▶️ Entrar</button></div>').join('');
+      '<button class="joinPub" data-joinpub="'+esc(rm.code)+'">▶️ Entrar</button></div>').join('');
     box.querySelectorAll('[data-joinpub]').forEach(b=>b.onclick=()=>connectServer({t:'join',code:b.dataset.joinpub,name:myName()}));
-  }catch(e){box.innerHTML='<p class="small">😕 Não consegui falar com o servidor agora. Toca em atualizar daqui a pouco.</p>'}
+    if(focusedCode){const again=box.querySelector('[data-joinpub="'+focusedCode+'"]');
+      if(again)focusEl(again)}
+    else if(perf.isTV&&$('#onlineScreen').style.display!=='none'&&
+      (document.activeElement===document.body||document.activeElement.id==='btnCreatePublic'))
+      focusEl(box.querySelector('[data-joinpub]'));
+  }catch(e){if(!quiet&&!lobbySig)box.innerHTML='<p class="small">😕 Não consegui falar com o servidor agora. Toca em atualizar daqui a pouco.</p>'}
+  finally{lobbyBusy=false}
 }
+function lobbyDelay(){const fresh=Date.now()-lobbyOpenedAt<60000;
+  return fresh?(perf.light?6000:5000):(perf.light?20000:10000)}
+function startLobbyPoll(){stopLobbyPoll();lobbyOpenedAt=Date.now();
+  const tick=()=>{perf.lobbyMs=lobbyDelay();
+    if($('#onlineScreen').style.display!=='none'&&!document.hidden&&
+       $('#roomInfo').style.display==='none')refreshLobby({quiet:true});
+    lobbyTimer=setTimeout(tick,perf.lobbyMs)};
+  perf.lobbyMs=lobbyDelay();lobbyTimer=setTimeout(tick,perf.lobbyMs)}
+function stopLobbyPoll(){clearTimeout(lobbyTimer);lobbyTimer=null;perf.lobbyMs=0}
 $('#btnRefreshLobby').onclick=refreshLobby;
 function createRoom(isPublic){
   const roomName=($('#roomName').value||'').trim();
@@ -291,11 +624,18 @@ function hostData(conn,m){
     broadcastRoster();toast('👋 '+member.name+' entrou na sala');
     sendNet({t:'entered',name:member.name});
   }
-  else if(m.t==='input'){applyInput(m.player,m.id,m.down);
+  else if(m.t==='input'){
+    if(typeof m.mask==='number')applyNetMask(m.player,m.mask);
+    else applyInput(m.player,m.id,m.down);
     Object.entries(net.conns).forEach(([id,c])=>{if(id!==conn.peer)try{c.send(m)}catch(e){}})}
   else if(m.t==='announce'){announce(m.phrase,true);
     Object.entries(net.conns).forEach(([id,c])=>{if(id!==conn.peer)try{c.send(m)}catch(e){}})}
-  else if(m.t==='wantState')sendState(conn.peer);
+  else if(m.t==='wantState')sendState(conn.peer,true);
+  else if(m.t==='chat'){const member=net.members.find(x=>x.id===conn.peer);
+    if(!member||!chatFloodOk(conn.peer))return;
+    const out={t:'chat',text:String(m.text||'').slice(0,120),name:member.name,player:member.player};
+    receiveChat(out);
+    Object.values(net.conns).forEach(c=>{try{c.send(out)}catch(e){}})}
 }
 $('#btnJoin').onclick=()=>{const code=$('#joinCode').value.toUpperCase().trim();
   if(code.length!==6)return toast('🔑 Digite o código de 6 caracteres');
@@ -315,53 +655,165 @@ $('#btnJoin').onclick=()=>{const code=$('#joinCode').value.toUpperCase().trim();
     net.peer.on('error',e=>{if(!joined)$('#netMsg').textContent=
       '🔑 Não achei essa sala ('+e.type+'). Confira o código com quem criou.'});
   })};
-$('#btnLeave').onclick=()=>{if(net.ws){try{net.ws.send(JSON.stringify({t:'leave'}));net.ws.close()}catch(e){}}
+$('#btnLeave').onclick=()=>{clearNetInputs();net.awaitingState=false;if(net.ws){try{net.ws.send(JSON.stringify({t:'leave'}));net.ws.close()}catch(e){}}
   if(net.peer)net.peer.destroy();
-  net.ws=null;net.peer=null;net.conn=null;net.conns={};net.myPlayer=-1;net.members=[];net.isHost=false;
-  $('#roomInfo').style.display='none';$('#netMsg').textContent='Você saiu da sala.'};
+  net.ws=null;net.peer=null;net.conn=null;net.conns={};net.myPlayer=-1;net.members=[];net.isHost=false;net.code=null;
+  $('#roomInfo').style.display='none';$('#netMsg').textContent='Você saiu da sala.';
+  clearChat();lobbySig=null;refreshLobby();startLobbyPoll();};
 function roleLabel(p){return p>=0?'🎮 Jogador '+(p+1):'👀 Fila (espectador)'}
-function renderRoster(){$('#roster').innerHTML=net.members.map(m=>
+function renderRoster(){
+  const rosterKey=net.members.map(m=>m.id).join(',');
+  if(net.rosterKey!==rosterKey){net.rosterKey=rosterKey;net.lastSeq={}} // quem assumiu começa sequência nova
+  $('#roster').innerHTML=net.members.map(m=>
   '<div>'+roleLabel(m.player)+' — <b>'+m.name.replace(/</g,'&lt;')+'</b>'+(m.id===net.myId?' (você)':'')+'</div>').join('');
-  const me=net.members.find(m=>m.id===net.myId);if(me)net.myPlayer=me.player;}
+  const me=net.members.find(m=>m.id===net.myId);
+  if(me&&me.player!==net.myPlayer){
+    const wasSpec=net.myPlayer<0;
+    net.myPlayer=me.player;clearNetInputs();
+    if(net.myPlayer===0&&!net.isHost){net.isHost=true;toast('🏠 Você virou o dono da sala!')}
+    if(wasSpec&&net.myPlayer>0)toast('🎉 Sua vez! Você assumiu como Jogador '+(net.myPlayer+1));
+    if(!net.isHost&&booted&&(net.ws||net.peer))sendNet({t:'wantState'});
+  }}
 function netMsg(m){
   if(m.t==='created'){net.myId=m.myId;net.code=m.code;net.members=m.members;net.isHost=true;
     $('#roomCode').textContent=m.public?('🌍 '+m.roomName):m.code;
     $('#roomCodeLabel').textContent=m.public?'Sala pública — já tá na lista pra galera entrar!':'Código da sala (passa só pra quem vai jogar):';
     $('#roomInfo').style.display='block';
     $('#netMsg').textContent=m.public?'Sala pública criada! Qualquer um entra pela lista, sem código 🌍':'Sala privada criada! Passa o código só pra quem vai jogar 🔐';
-    renderRoster();toast('Você é 🎮 Jogador 1');refreshLobby();}
+    renderRoster();toast('Você é 🎮 Jogador 1');clearChat();
+    if(perf.isTV)focusEl($('#btnPlayOnline'));}
   else if(m.t==='badCode'){$('#netMsg').textContent='🔑 Código errado ou sala fechada. Confira o código com quem criou.'}
-  else if(m.t==='wantState'){if(net.isHost)sendState(m.to)}
+  else if(m.t==='wantState'){if(net.isHost)sendState(m.to,true)}
   else if(m.t==='joined'){net.myId=m.myId;net.code=m.code;net.members=m.members;net.isHost=false;
     $('#roomCode').textContent=m.public?('🌍 '+(m.roomName||'Sala pública')):m.code;
     $('#roomCodeLabel').textContent=m.public?'Você entrou na sala pública:':'Código da sala:';
     $('#roomInfo').style.display='block';
-    $('#netMsg').textContent='Você entrou na sala! 🎉';renderRoster();
-    toast('Você é '+roleLabel(net.myPlayer));}
+    $('#netMsg').textContent='Você entrou na sala! 🎉';renderRoster();clearChat();
+    toast('Você é '+roleLabel(net.myPlayer));
+    if(perf.isTV)focusEl($('#btnPlayOnline'));}
   else if(m.t==='roster'){const before=net.myPlayer;net.members=m.members;renderRoster();
     if(before<0&&net.myPlayer>=0)toast('🎉 Sua vez! Você assumiu como Jogador '+(net.myPlayer+1));}
   else if(m.t==='entered')toast('👋 '+m.name+' entrou na sala');
   else if(m.t==='left')toast('👋 '+m.name+' saiu da sala');
-  else if(m.t==='input')applyInput(m.player,m.id,m.down);
-  else if(m.t==='state'){loadStateB64(m.data)}
+  else if(m.t==='input'){
+    if(typeof m.mask==='number'&&m.player>=0&&m.player<5&&m.player!==net.myPlayer){
+      if(m.seq!==undefined&&net.lastSeq[m.player]!==undefined&&m.seq<net.lastSeq[m.player])return;
+      net.lastSeq[m.player]=m.seq;applyNetMask(m.player,m.mask);
+    }else if(m.id!==undefined&&m.player!==net.myPlayer)applyInput(m.player,m.id,m.down);}
+  else if(m.t==='state'){
+    if(m.n===undefined){loadStatePayload(m.gz,m.data)} // formato antigo, 1 mensagem
+    else{
+      if(!net.stateBuf||net.stateBuf.n!==m.n)net.stateBuf={n:m.n,parts:new Array(m.n),got:0};
+      const buf=net.stateBuf;
+      if(!buf.parts[m.i]){buf.parts[m.i]=m.data;buf.got++}
+      if(buf.got>=buf.n){net.stateBuf=null;loadStatePayload(m.gz,buf.parts.join(''))}
+    }}
   else if(m.t==='announce')announce(m.phrase,true);
+  else if(m.t==='chat')receiveChat(m);
+  else if(m.t==='chatFlood')toast('💬 Calma aí 😅 espera um segundinho pra mandar outra');
 }
 function stateToB64(){const g=gm();if(!g||!g.getState)return null;
   const st=g.getState();let bin='';const bytes=new Uint8Array(st);
   for(let i=0;i<bytes.length;i+=8192)bin+=String.fromCharCode.apply(null,bytes.subarray(i,i+8192));
   return btoa(bin)}
-function loadStateB64(b64){const g=gm();if(!g||!g.loadState||!b64)return;
+function loadStateB64(b64){const g=gm();if(!g||!g.loadState||!b64)return false;
   try{const bin=atob(b64);const bytes=new Uint8Array(bin.length);
     for(let i=0;i<bin.length;i++)bytes[i]=bin.charCodeAt(i);
-    g.loadState(bytes);toast('🔄 Sincronizado com a sala!')}catch(e){}}
-function sendState(to){const d=stateToB64();if(!d)return;
-  if(net.ws){sendNet(to?{t:'state',data:d,to}:{t:'state',data:d});return}
-  if(to&&net.conns[to]){try{net.conns[to].send({t:'state',data:d})}catch(e){}}
-  else sendNet({t:'state',data:d})}
-$('#btnSync').onclick=()=>{if(net.isHost){sendState();toast('🔄 Estado enviado pra sala')}
-  else{sendNet({t:'wantState'});toast('🔄 Pedindo sincronização ao dono da sala…')}};
+    g.loadState(bytes);return true}catch(e){return false}}
+async function loadStatePayload(gz,b64){
+  let ok=false;
+  try{
+    if(gz&&window.DecompressionStream){
+      const bin=atob(b64),arr=new Uint8Array(bin.length);
+      for(let i=0;i<bin.length;i++)arr[i]=bin.charCodeAt(i);
+      const stream=new Blob([arr]).stream().pipeThrough(new DecompressionStream('gzip'));
+      const raw=new Uint8Array(await new Response(stream).arrayBuffer());
+      const g=gm();if(g&&g.loadState){g.loadState(raw);ok=true}
+    }else ok=loadStateB64(b64);
+  }catch(e){}
+  if(ok){reapplyHeldInputs();
+    if(net.awaitingState){net.awaitingState=false;
+      const e=window.EJS_emulator;if(e&&e.play&&!paused)e.play();
+      toast('🔄 Sincronizado com a sala — mesma partida pra todo mundo!')}}
+  return ok}
+async function statePayload(){
+  const g=gm();if(!g||!g.getState)return null;
+  const st=g.getState();
+  if(window.CompressionStream){
+    try{const stream=new Blob([st]).stream().pipeThrough(new CompressionStream('gzip'));
+      const buf=new Uint8Array(await new Response(stream).arrayBuffer());
+      let bin='';for(let i=0;i<buf.length;i+=32768)
+        bin+=String.fromCharCode.apply(null,buf.subarray(i,i+32768));
+      return {gz:1,data:btoa(bin)}}catch(e){}}
+  const d=stateToB64();return d?{gz:0,data:d}:null}
+async function sendState(to,quiet){
+  if(net.syncBusy)return;
+  if(!(net.ws&&net.ws.readyState===1)&&!net.peer)return;
+  net.syncBusy=true;
+  try{const payload=await statePayload();
+    if(!payload){if(!quiet)toast('Jogo ainda carregando…');return}
+    const CH=24000,n=Math.ceil(payload.data.length/CH);
+    for(let i=0;i<n;i++){
+      const msg={t:'state',gz:payload.gz,i,n,data:payload.data.slice(i*CH,(i+1)*CH)};
+      if(net.ws){if(to)msg.to=to;sendNet(msg)}
+      else if(to&&net.conns[to]){try{net.conns[to].send(msg)}catch(e){}}
+      else sendNet(msg);
+    }
+    if(!quiet)toast('🔄 Estado enviado pra sala ('+Math.round(payload.data.length/1024)+' KB)');
+  }finally{net.syncBusy=false}}
+$('#btnSync').onclick=()=>{if(net.isHost)sendState();
+  else{sendNet({t:'wantState'});toast('🔄 Pedindo sincronização pro dono da sala…')}};
+/* ---------- bate-papo da sala (protocolo único com o APK: {t:'chat',text}) ----------
+   Servidor devolve pra sala toda com nome/papel de quem mandou; fila também
+   conversa. Últimas 30, painel pequeno, frases rápidas pra TV/controle. */
+let chatUnread=0,chatCount=0;const chatFlood={};
+function chatFloodOk(id){const now=Date.now();
+  const arr=(chatFlood[id]||[]).filter(t=>now-t<10000);
+  if((arr.length&&now-arr[arr.length-1]<600)||arr.length>=6){chatFlood[id]=arr;return false}
+  arr.push(now);chatFlood[id]=arr;return true}
+function paintChatBadge(){const b=$('#chatBadge');
+  b.style.display=chatUnread?'block':'none';b.textContent=chatUnread>9?'9+':chatUnread}
+function toggleChat(open){const p=$('#chatPanel');
+  const show=open!==undefined?open:p.style.display!=='block';
+  p.style.display=show?'block':'none';
+  if(show){chatUnread=0;paintChatBadge();
+    const box=$('#chatMsgs');box.scrollTop=box.scrollHeight;
+    if(perf.isTV)focusEl(p.querySelector('[data-chat]'));
+    else if(window.matchMedia&&matchMedia('(pointer:fine)').matches)focusEl($('#chatInput'))}}
+function clearChat(){chatCount=0;chatUnread=0;paintChatBadge();
+  $('#chatMsgs').innerHTML='<p class="small">Nenhuma mensagem ainda. Manda um "Boa!" aí 👇</p>'}
+function receiveChat(m){const text=String((m&&m.text)||'').slice(0,120);if(!text)return;
+  const box=$('#chatMsgs');if(chatCount===0)box.innerHTML='';
+  const line=document.createElement('div');
+  const who=document.createElement('span');who.className='who';
+  who.textContent=String(m.name||'Jogador').slice(0,20);
+  const role=document.createElement('span');role.className='role';
+  role.textContent=m.player>=0?' (Jogador '+(m.player+1)+')':' (fila)';
+  line.appendChild(who);line.appendChild(role);
+  line.appendChild(document.createTextNode(': '+text)); // texto puro: sem HTML de ninguém
+  box.appendChild(line);chatCount++;
+  while(box.children.length>30)box.removeChild(box.firstChild);
+  if(chatOpen())box.scrollTop=box.scrollHeight;
+  else{chatUnread++;paintChatBadge()}}
+function sendChat(raw){const text=String(raw||'').trim().slice(0,120);if(!text)return false;
+  if(mode!=='online'||!net.code||!(net.ws||net.peer)){
+    toast('💬 Entre numa sala online pra conversar');return false}
+  if(net.ws)sendNet({t:'chat',text}); // servidor valida e devolve pra sala toda
+  else if(net.isHost){if(!chatFloodOk('host')){
+      toast('💬 Calma aí 😅 espera um segundinho pra mandar outra');return false}
+    const out={t:'chat',text,name:myName(),player:net.myPlayer};
+    receiveChat(out);
+    Object.values(net.conns).forEach(c=>{try{c.send(out)}catch(e){}})}
+  else sendNet({t:'chat',text}); // dono repassa pra todos, inclusive pra mim
+  if($('#chatInput').value===raw)$('#chatInput').value='';
+  return true}
+$('#btnChat').onclick=()=>toggleChat();
+$('#btnChatSend').onclick=()=>sendChat($('#chatInput').value);
+$$('[data-chat]').forEach(b=>b.onclick=()=>sendChat(b.dataset.chat));
 /* ---------- dublagem / locução pt-BR ---------- */
-let dubOn=store.get('dub',true);
+let dubExplicit=false;try{dubExplicit=localStorage.getItem('bm5_dub')!==null}catch(e){}
+let dubOn=dubExplicit?store.get('dub',true):!perf.light;
+function syncDubDefault(){if(!dubExplicit){dubOn=!perf.light;paintDub()}}
 function paintDub(){$('#dubToggle').textContent=dubOn?'Ligada 🔊':'Desligada 🔇';$('#btnDub').classList.toggle('on',dubOn)}
 function announce(phrase,fromNet){
   if(!dubOn||!window.speechSynthesis)return;
@@ -370,34 +822,41 @@ function announce(phrase,fromNet){
     if(v)u.voice=v;speechSynthesis.cancel();speechSynthesis.speak(u);}catch(e){}
   if(!fromNet&&mode==='online')sendNet({t:'announce',phrase});
 }
-$('#dubToggle').onclick=()=>{dubOn=!dubOn;store.set('dub',dubOn);paintDub();if(dubOn)announce('Dublagem ligada!')};
-$('#btnDub').onclick=()=>{dubOn=!dubOn;store.set('dub',dubOn);paintDub();toast(dubOn?'🎙️ Dublagem ligada':'🔇 Dublagem desligada');if(dubOn)announce('Dublagem ligada!')};
+$('#dubToggle').onclick=()=>{dubOn=!dubOn;dubExplicit=true;store.set('dub',dubOn);paintDub();if(dubOn)announce('Dublagem ligada!')};
+$('#btnDub').onclick=()=>{dubOn=!dubOn;dubExplicit=true;store.set('dub',dubOn);paintDub();toast(dubOn?'🎙️ Dublagem ligada':'🔇 Dublagem desligada');if(dubOn)announce('Dublagem ligada!')};
 $$('[data-say]').forEach(b=>b.onclick=()=>announce(b.dataset.say));
-paintDub();
+paintDub();window.__dubReady=true;
 /* ---------- gráfico / proporção ---------- */
-function applyFilter(f){store.set('filter',f);
+function applyFilter(f,silent){if(!silent)store.set('filter',f);
   $$('#filters button').forEach(b=>b.classList.toggle('on',b.dataset.f===f));
-  const c=$('#game canvas');$('#crt').style.display=f==='crt'?'block':'none';
+  const c=$('#game canvas');
+  $('#crt').style.display=(!perf.light&&f==='crt')?'block':'none';
+  if(perf.light&&!silent&&f!=='none')
+    toast('⚡ Modo leve ligado: sem filtro pra rodar liso (desliga em ⚙️ Ajustes)');
   if(!c)return;
+  if(perf.light){c.style.filter='none';c.style.imageRendering='pixelated';return}
   c.style.imageRendering=f==='sharp'?'pixelated':'auto';
   c.style.filter=f==='hd'?'saturate(1.35) contrast(1.12) brightness(1.05)':
                  f==='crt'?'saturate(1.15) contrast(1.08)':'none';}
-function applyAspect(a){store.set('aspect',a);
+function applyAspect(a){
+  if(a!=='fit'&&a!=='4:3'&&a!=='16:9'&&a!=='stretch'&&a!=='full')a='fit';
+  store.set('aspect',a);
   $$('#aspects button').forEach(b=>b.classList.toggle('on',b.dataset.a===a));
   const wrap=$('#gameWrap'),stage=$('#stage');
-  const W=stage.clientWidth,H=stage.clientHeight,base=Math.min(W,H*4/3);
-  wrap.style.width=base+'px';wrap.style.height=(base*3/4)+'px';wrap.style.aspectRatio='auto';
-  let sx=1,sy=1;
-  if(a==='16:9')sx=Math.min(W,base*4/3)/base;
-  else if(a==='stretch'){sx=W/base;sy=H/(base*3/4)}
-  else if(a==='full'){const s=Math.max(W/base,H/(base*3/4));sx=s;sy=s}
-  wrap.style.transform='scale('+sx+','+sy+')';}
+  let W=stage.clientWidth,H=stage.clientHeight;
+  if(perf.light){W=Math.min(W,1280);H=Math.min(H,720)} // teto 1280x720 no leve
+  let w,h;
+  if(a==='stretch'||a==='full'){w=W;h=H}               // tela toda, sem cortar nada
+  else if(a==='16:9'){w=Math.min(W,H*16/9);h=w*9/16}   // caixa 16:9 inteira na tela
+  else{w=Math.min(W,H*4/3);h=w*3/4}                    // fit / 4:3: jogo inteiro, sem deformar
+  wrap.style.transform='none';wrap.style.width=w+'px';wrap.style.height=h+'px';}
 $$('#filters button').forEach(b=>b.onclick=()=>applyFilter(b.dataset.f));
 $$('#aspects button').forEach(b=>b.onclick=()=>applyAspect(b.dataset.a));
-addEventListener('resize',()=>applyAspect(store.get('aspect','4:3')));
-setInterval(()=>{if(booted&&!$('#game canvas')?.dataset.styled){const c=$('#game canvas');
-  if(c){c.dataset.styled=1;applyFilter(store.get('filter','hd'));applyAspect(store.get('aspect','4:3'))}}},600);
-applyAspect(store.get('aspect','4:3'));
+addEventListener('resize',()=>applyAspect(store.get('aspect','fit')));
+const styledTimer=setInterval(()=>{if(booted){const c=$('#game canvas');
+  if(c&&!c.dataset.styled){c.dataset.styled=1;applyFilter(store.get('filter','hd'),true);
+    applyAspect(store.get('aspect','fit'));clearInterval(styledTimer)}}},600);
+applyAspect(store.get('aspect','fit'));
 /* ---------- controles: teclado (P1/P2 locais) ---------- */
 const KEYMAPS=[
  {ArrowUp:4,ArrowDown:5,ArrowLeft:6,ArrowRight:7,KeyS:8,KeyX:0,KeyA:9,KeyZ:1,Enter:3,ShiftRight:2,KeyQ:10,KeyW:11},
@@ -429,21 +888,59 @@ function captureKey(e){if(!capturing)return false;
   mappings[capturing.player][capturing.action]={t:'key',code:e.code};
   store.set('mappings',mappings);capturing=null;renderMap();toast('Mapeado! ✅');e.preventDefault();return true}
 const padPrev={};
+let padPresent=false,diagSig='',padTimer=null,padLoopOn=false;
+const padNavPrev={};let lastAxisNav=0;
+/* Sem controle: acorda só de vez em quando (1s no leve, 0,5s no forte) —
+   nada de requestAnimationFrame queimando CPU à toa em tablet/TV fraca.
+   Com controle: rAF normal. Diagnóstico só escreve no DOM quando muda. */
+function schedulePoll(){if(padLoopOn)return;padLoopOn=true;
+  if(padPresent)requestAnimationFrame(pollPads);
+  else padTimer=setTimeout(pollPads,perf.light?1000:500)}
 function pollPads(){
+  padLoopOn=false;perf.polls++;
   const pads=navigator.getGamepads?[...navigator.getGamepads()].filter(Boolean):[];
-  if(pads.length)$('#diag').textContent=pads.map((p,i)=>'Controle '+(i+1)+': '+p.id.slice(0,42)).join(' • ');
+  padPresent=pads.length>0;
+  const sig=pads.map(p=>p.id).join('|');
+  if(sig!==diagSig){diagSig=sig;perf.diagWrites++;
+    $('#diag').textContent=pads.length?
+      pads.map((p,i)=>'Controle '+(i+1)+': '+p.id.slice(0,42)).join(' • '):
+      'Nenhum controle detectado ainda.'}
+  const nav=overlayOpen(); // menu/chat/ajustes aberto: controle navega, não joga
   pads.forEach((pad,idx)=>{
-    // offline: controle i = jogador i (até 4). online: 1º controle = meu boneco.
     const player=mode==='online'?net.myPlayer:idx;
-    if(player<0||player>4)return;
-    if(mode==='offline'&&idx>3)return;
     const prev=padPrev[idx]||(padPrev[idx]={btns:[],axes:[]});
-    // captura de mapeamento manual
     if(capturing){
       pad.buttons.forEach((b,i)=>{if(b.pressed&&!prev.btns[i])finishCapture({t:'btn',i})});
       pad.axes.forEach((v,i)=>{if(Math.abs(v)>0.6&&Math.abs(prev.axes[i]||0)<=0.6)
         finishCapture({t:'axis',i,sign:v<0?-1:1})});
     }
+    if(nav&&!capturing){
+      const np=padNavPrev[idx]||(padNavPrev[idx]={});
+      const edge=i=>!!(pad.buttons[i]&&pad.buttons[i].pressed&&!np[i]);
+      if(edge(12))moveFocus('up');else if(edge(13))moveFocus('down');
+      else if(edge(14))moveFocus('left');else if(edge(15))moveFocus('right');
+      else if(edge(0)){const el=document.activeElement;
+        if(el&&el.id==='romPick')$('#romFile').click();
+        else if(el&&(el.tagName==='BUTTON'||el.tagName==='SUMMARY'))el.click();
+        else moveFocus('down')}
+      else if(edge(1)){np.suppress=true;goBack()}
+      const ax=pad.axes[0]||0,ay=pad.axes[1]||0,now=Date.now();
+      if(now-lastAxisNav>300&&(Math.abs(ax)>0.65||Math.abs(ay)>0.65)){
+        lastAxisNav=now;
+        moveFocus(Math.abs(ax)>Math.abs(ay)?(ax<0?'left':'right'):(ay<0?'up':'down'))}
+      [0,1,12,13,14,15].forEach(i=>np[i]=!!(pad.buttons[i]&&pad.buttons[i].pressed));
+      // solta o que estava apertado no jogo pra não ficar andando sozinho
+      ACTIONS.forEach(([action,,id])=>{if(prev[action]){prev[action]=false;
+        if(player>=0&&player<=4)setLocal(player,id,false)}});
+      prev.btns=pad.buttons.map(b=>b.pressed);prev.axes=[...pad.axes];
+      return;
+    }
+    const np=padNavPrev[idx];
+    if(np&&np.suppress){ // acabou de sair do menu com B: espera soltar tudo
+      if(pad.buttons.some(b=>b.pressed)){prev.btns=pad.buttons.map(b=>b.pressed);return}
+      np.suppress=false;}
+    if(player<0||player>4){prev.btns=pad.buttons.map(b=>b.pressed);prev.axes=[...pad.axes];return}
+    if(mode==='offline'&&idx>3)return;
     ACTIONS.forEach(([action,,id])=>{
       const spec=(mappings[player]||{})[action];let down=false;
       if(spec){if(spec.t==='btn')down=!!(pad.buttons[spec.i]&&pad.buttons[spec.i].pressed);
@@ -458,29 +955,64 @@ function pollPads(){
     });
     prev.btns=pad.buttons.map(b=>b.pressed);prev.axes=[...pad.axes];
   });
-  requestAnimationFrame(pollPads);
+  schedulePoll();
 }
 function finishCapture(spec){if(!capturing)return;
   mappings[capturing.player]=mappings[capturing.player]||{};
   mappings[capturing.player][capturing.action]=spec;
   store.set('mappings',mappings);capturing=null;renderMap();toast('Mapeado! ✅')}
-requestAnimationFrame(pollPads);
-addEventListener('gamepadconnected',e=>toast('🎮 Controle conectado: '+e.gamepad.id.slice(0,30)));
+schedulePoll();
+addEventListener('gamepadconnected',e=>{padPresent=true;
+  clearTimeout(padTimer);padLoopOn=false;schedulePoll();maybeTouch();
+  if(e.gamepad)toast('🎮 Controle conectado: '+e.gamepad.id.slice(0,30))});
+addEventListener('gamepaddisconnected',()=>{
+  padPresent=navigator.getGamepads?[...navigator.getGamepads()].some(Boolean):false;
+  maybeTouch();});
 /* ---------- toque ---------- */
-let touchOn=store.get('touch',null);
-function maybeTouch(){if(touchOn===null)touchOn=('ontouchstart'in window);
-  $('#touch').style.display=touchOn?'flex':'none';$('#btnTouch').classList.toggle('on',touchOn)}
-$('#btnTouch').onclick=()=>{touchOn=!touchOn;store.set('touch',touchOn);maybeTouch()};
+/* Estado do Toque ESTÁVEL: o que o José escolher fica até ele mudar.
+   Controle físico conectando/desconectando NÃO mexe mais nisso sozinho
+   (só vale o automático enquanto ele nunca escolheu). */
+let touchPref=store.get('touch',null); // null = ele nunca escolheu (aí vale o automático)
+function touchEffective(){
+  if(perf.isTV)return false; // TV: controle/teclado, sem botões de toque
+  if(touchPref!==null)return touchPref;
+  return ('ontouchstart'in window)&&!padPresent;
+}
+function maybeTouch(){const on=touchEffective();
+  $('#touch').style.display=on?'flex':'none';
+  $('#btnTouch').classList.toggle('on',on);
+  $('#btnTouch').title=on?'Botões de toque: LIGADOS (toque pra desligar)':'Botões de toque: DESLIGADOS (toque pra ligar)';}
+let lastTouchToggle=0;
+$('#btnTouch').addEventListener('pointerup',e=>{
+  e.preventDefault();e.stopPropagation();
+  const now=Date.now();
+  if(now-lastTouchToggle<350)return; // debounce: sem ativação fantasma/duplicada
+  lastTouchToggle=now;
+  touchPref=!touchEffective();store.set('touch',touchPref);maybeTouch();
+  toast(touchPref?'👆 Botões de toque LIGADOS':'👆 Botões de toque DESLIGADOS');});
+$('#btnTouch').addEventListener('click',e=>{e.preventDefault();e.stopPropagation()});
 $$('.tbtn').forEach(b=>{const id=+b.dataset.id;
-  const dn=e=>{e.preventDefault();b.classList.add('down');
+  let downAt=0,releaseTimer=null;const pointers=new Set();
+  const press=()=>{clearTimeout(releaseTimer);downAt=Date.now();b.classList.add('down');
     setLocal(mode==='online'?net.myPlayer:0,id,true)};
-  const up=e=>{e.preventDefault();b.classList.remove('down');
-    setLocal(mode==='online'?net.myPlayer:0,id,false)};
-  b.addEventListener('pointerdown',dn);b.addEventListener('pointerup',up);
-  b.addEventListener('pointercancel',up);b.addEventListener('pointerleave',up);});
-maybeTouch();
+  const release=()=>{b.classList.remove('down');
+    const wait=Math.max(0,120-(Date.now()-downAt)); // aperto mínimo de 120ms: tap rápido não se perde
+    clearTimeout(releaseTimer);
+    releaseTimer=setTimeout(()=>setLocal(mode==='online'?net.myPlayer:0,id,false),wait)};
+  b.addEventListener('pointerdown',e=>{e.preventDefault();e.stopPropagation();
+    try{b.setPointerCapture(e.pointerId)}catch(x){}
+    if(pointers.size===0)press();pointers.add(e.pointerId)});
+  const end=e=>{e.preventDefault();e.stopPropagation();
+    pointers.delete(e.pointerId);if(pointers.size===0)release()};
+  b.addEventListener('pointerup',end);
+  b.addEventListener('pointercancel',end);
+  b.addEventListener('contextmenu',e=>e.preventDefault());});
+$('#touch').addEventListener('contextmenu',e=>e.preventDefault());
+maybeTouch();window.__touchReady=true;
 /* ---------- barra ---------- */
-$('#btnSettings').onclick=()=>{const p=$('#panel');p.style.display=p.style.display==='block'?'none':'block'};
+$('#btnSettings').onclick=()=>{const p=$('#panel');
+  p.style.display=p.style.display==='block'?'none':'block';
+  if(p.style.display==='block'&&perf.isTV)focusEl(p.querySelector('button'))};
 $('#btnPause').onclick=()=>{const e=window.EJS_emulator;if(!e)return;paused=!paused;
   paused?e.pause&&e.pause():e.play&&e.play();$('#btnPause').textContent=paused?'▶️':'⏸️'};
 $('#btnSound').onclick=()=>{muted=!muted;const e=window.EJS_emulator;
@@ -489,8 +1021,25 @@ $('#btnSave').onclick=()=>{const d=stateToB64();if(d){store.set('save',d);toast(
 $('#btnLoad').onclick=()=>{const d=store.get('save',null);if(d)loadStateB64(d);else toast('Nenhum estado salvo ainda')};
 $('#btnFull').onclick=()=>{const el=document.documentElement;
   document.fullscreenElement?document.exitFullscreen():el.requestFullscreen&&el.requestFullscreen()};
+/* HUD compacta: some sozinha durante o jogo, volta tocando na alcinha do topo */
+let barTimer=null;
+function inGame(){return booted&&$('#menuScreen').style.display==='none'&&
+  $('#onlineScreen').style.display==='none'&&$('#panel').style.display!=='block'}
+function showBar(){const bar=$('#bar');bar.classList.remove('hidden');
+  $('#barHandle').style.display='none';clearTimeout(barTimer);
+  barTimer=setTimeout(()=>{if(inGame()){bar.classList.add('hidden');
+    $('#barHandle').style.display='block'}},3500)}
+$('#barHandle').addEventListener('pointerup',e=>{e.preventDefault();showBar()});
+$('#bar').addEventListener('pointerdown',showBar);
+['#btnOffline','#btnPlayOnline'].forEach(sel=>$(sel).addEventListener('click',()=>setTimeout(showBar,50)));
+$('#btnSettings').addEventListener('click',showBar);
+showBar();
 /* atalho de teste/direto: ?mode=offline abre direto no jogo */
 const q=new URLSearchParams(location.search);
 if(q.get('mode')==='offline')$('#btnOffline').click();
-window.__bm5={setLocal,net,announce,applyAspect,applyFilter,get booted(){return booted}};
+if(perf.isTV)focusEl(PRIV?$('#btnOnline'):$('#romPick'));
+window.__bm5={setLocal,net,announce,applyAspect,applyFilter,localState,perf,setPerfMode,
+  probeOnce,evaluateFrames,weakRenderer,classifyPerf,detectTV,moveFocus,goBack,
+  sendChat,receiveChat,toggleChat,refreshLobby,get booted(){return booted},
+  get chatCount(){return chatCount}};
 </script></body></html>
