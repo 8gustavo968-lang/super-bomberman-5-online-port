@@ -282,14 +282,14 @@ const server = http.createServer((req, res) => {
   if (url.pathname === '/healthz' || url.pathname === '/api/ping') {
     res.writeHead(200, {'Content-Type':'application/json',
       'Access-Control-Allow-Origin':'*','Cache-Control':'no-store'});
-    res.end(JSON.stringify({ok:true, service:'bomberman5-salas', version:'2.3', rooms:rooms.size}));
+    res.end(JSON.stringify({ok:true, service:'bomberman5-salas', version:'2.4', rooms:rooms.size}));
     return;
   }
   // Lobby: lista das salas PÚBLICAS (privadas nunca aparecem aqui).
   if (url.pathname === '/api/rooms') {
     res.writeHead(200, {'Content-Type':'application/json',
       'Access-Control-Allow-Origin':'*','Cache-Control':'no-store'});
-    res.end(JSON.stringify({ok:true, version:'2.3', rooms:publicRooms()}));
+    res.end(JSON.stringify({ok:true, version:'2.4', rooms:publicRooms()}));
     return;
   }
   if (url.pathname === '/privado' || url.pathname.startsWith('/privado/')) {
@@ -358,6 +358,18 @@ function publicRooms(){return [...rooms.values()].filter(r => r.public).map(r =>
   players:r.members.filter(m => m.player >= 0).length,
   total:r.members.length}))}
 let nextId = 1;
+/* 📺 Modo TV (espelho): TV sem ROM recebe a tela do celular.
+   Sessão por código de 6 caracteres: tv + phone. O servidor só
+   sinaliza (WebRTC) e repassa quadros/input — nunca guarda nada. */
+const mirrors = new Map(); // code -> {code,tv,phone,lastFrameAt}
+function mirrorPeer(me){const s=me.mirror;if(!s)return null;
+  return s.tv===me?s.phone:s.tv}
+function mirrorLeave(me,notify){
+  const s=me.mirror;if(!s)return;me.mirror=null;me.mirrorRole=null;
+  const peer=s.tv===me?s.phone:s.tv;
+  if(s.tv===me)s.tv=null;if(s.phone===me)s.phone=null;
+  if(!s.tv&&!s.phone)mirrors.delete(s.code);
+  if(notify&&peer)wsSend(peer.ws,{t:'mirrorPeerLeft'});}
 const MAX_PAYLOAD = 4 * 1024 * 1024; // estado do jogo em base64 cabe folgado
 function wsSend(ws, obj){if (ws.destroyed) return;const data = Buffer.from(JSON.stringify(obj));
   let head;if (data.length < 126) head = Buffer.from([0x81, data.length]);
@@ -413,6 +425,7 @@ server.on('upgrade', (req, socket) => {
     }});
   let cleaned = false;
   const cleanup = () => {if (cleaned) return;cleaned = true;clearInterval(ping);
+    mirrorLeave(me,true);
     if (me.room) {const room = me.room;me.room = null;
       room.members = room.members.filter(m => m !== me);
       if (!room.members.length) rooms.delete(room.code);
@@ -429,6 +442,7 @@ function leaveRoom(me){if (!me.room) return;const room = me.room;me.room = null;
   else {recompute(room);broadcast(room, {t:'left', name:me.name});}}
 function handle(me, msg){
   if (!msg || typeof msg.t !== 'string') return;
+  if (msg.t.startsWith('mirror')) return handleMirror(me, msg);
   if (msg.t === 'list') { // lobby das salas públicas (sem entrar em nenhuma)
     wsSend(me.ws, {t:'rooms', rooms:publicRooms()});return;}
   if (msg.t === 'create') {leaveRoom(me);
@@ -501,6 +515,52 @@ function handle(me, msg){
     return;}
 }
 
+function handleMirror(me, msg){
+  if (msg.t === 'mirrorCreate') { // TV: gera (ou retoma) o código
+    mirrorLeave(me,true);
+    let code=String(msg.code||'').toUpperCase().trim();
+    let s=/^[A-Z0-9]{6}$/.test(code)?mirrors.get(code):null;
+    if (s&&s.tv&&s.tv!==me) s=null; // código ocupado por outra TV
+    if (!s){code=genCode();while(mirrors.has(code))code=genCode();
+      s={code,tv:null,phone:null,lastFrameAt:0};mirrors.set(code,s);}
+    s.tv=me;me.mirror=s;me.mirrorRole='tv';
+    wsSend(me.ws,{t:'mirrorCode',code:s.code});
+    if (s.phone) wsSend(me.ws,{t:'mirrorPeer'});
+    return;}
+  if (msg.t === 'mirrorJoin') { // celular: entra com o código da TV
+    mirrorLeave(me,true);
+    const code=String(msg.code||'').toUpperCase().trim();
+    const s=mirrors.get(code);
+    if (!s||!s.tv){wsSend(me.ws,{t:'mirrorBad'});return;}
+    if (s.phone&&s.phone!==me) mirrorLeave(s.phone,true);
+    s.phone=me;me.mirror=s;me.mirrorRole='phone';
+    wsSend(me.ws,{t:'mirrorJoined',code:s.code});
+    wsSend(s.tv.ws,{t:'mirrorPeer'});
+    return;}
+  const peer=mirrorPeer(me);
+  if (!me.mirror) return;
+  if (msg.t === 'mirrorStop') {
+    if (peer) wsSend(peer.ws,{t:'mirrorStopped'});
+    mirrorLeave(me,false);return;}
+  if (!peer) return;
+  if (msg.t === 'mirrorSignal') { // sinalização WebRTC (SDP/ICE)
+    const d=JSON.stringify(msg.data||{});
+    if (d.length>65536) return;
+    wsSend(peer.ws,{t:'mirrorSignal',data:msg.data});return;}
+  if (msg.t === 'mirrorFrame') { // fallback: quadro JPEG celular -> TV
+    if (me.mirrorRole!=='phone') return;
+    if (typeof msg.data!=='string'||msg.data.length>350000) return;
+    const now=Date.now();
+    if (now-me.mirror.lastFrameAt<33) return; // teto ~30fps no relay
+    me.mirror.lastFrameAt=now;
+    wsSend(peer.ws,{t:'mirrorFrame',data:msg.data,
+      w:Math.min(1920,msg.w|0),h:Math.min(1080,msg.h|0)});return;}
+  if (msg.t === 'mirrorAck') {wsSend(peer.ws,{t:'mirrorAck'});return;}
+  if (msg.t === 'mirrorInput') { // controle da TV -> celular
+    if (me.mirrorRole!=='tv') return;
+    if (!Number.isInteger(msg.mask)||msg.mask<0||msg.mask>0xfff) return;
+    wsSend(peer.ws,{t:'mirrorInput',mask:msg.mask});return;}
+}
 server.listen(PORT, () => {
   if (PRIVATE) {
     console.log('💣 Bomberman 5 privado no ar!  (código do site: ' + SITE_CODE + ')');

@@ -1119,6 +1119,298 @@ showBar();
 const q=new URLSearchParams(location.search);
 if(q.get('mode')==='offline')$('#btnOffline').click();
 if(perf.isTV)focusEl(PRIV&&PRIV.romUrl?$('#btnOnline'):$('#romPick'));
+
+/* ================= 📺 MODO TV (ESPELHO) =================
+   A TV mostra o jogo rodando no celular, SEM ROM na TV e sem enviar
+   arquivo: a TV abre o Modo TV, aparece um código de 6 caracteres;
+   no celular (com o jogo aberto) toca em "Enviar pra TV" e digita o
+   código. Vídeo do canvas + áudio (quando o navegador permite) vão
+   por WebRTC com sinalização pelo servidor das salas; se o WebRTC
+   não fechar na rede, cai pra quadros JPEG via WebSocket com
+   qualidade/fps adaptativos (modo leve = menor e mais leve).
+   O controle da TV volta pro celular: setas + OK (A/bomba) +
+   Voltar (B), mesma pré-mapeação. Reconecta sozinho se cair;
+   segurar Voltar na TV (ou o botão Parar) encerra dos dois lados. */
+const mirror={role:null,ws:null,pc:null,code:null,active:false,receiving:false,
+  sending:false,fallback:false,frames:0,lastFrameAt:0,mask:0,appliedMask:0,
+  stream:null,frameTimer:null,ackWait:0,quality:.55,fps:15,reconnectT:null,
+  wantReconnect:false,backHeldAt:0,capRetryT:null};
+function mirrorServerBase(){
+  try{
+    if(window.__BM5_PRIVATE__)return location.origin;
+    if(typeof serverAddr==='function'){const a=serverAddr();if(a)return a}
+    if(typeof RENDER_HTTP!=='undefined'&&RENDER_HTTP)return RENDER_HTTP;
+  }catch(e){}
+  return 'https://super-bomberman-5-salas.onrender.com';}
+function mirrorLite(){try{
+  if(typeof liteOn!=='undefined')return !!liteOn;
+  if(typeof perf!=='undefined'&&perf)return !!perf.light;}catch(e){}
+  return document.body.classList.contains('lite')||
+    document.body.classList.contains('light')}
+function mirrorEl(html){const d=document.createElement('div');d.innerHTML=html;
+  return d.firstElementChild}
+const mirrorScreen=mirrorEl(`<div class="screen" id="mirrorScreen" style="display:none;z-index:40">
+ <div class="card">
+  <h1>📺 Modo TV (espelho)</h1>
+  <p class="small">A TV mostra o jogo rodando no <b>celular</b> — sem ROM na TV,
+  sem enviar arquivo. E o controle da TV comanda o jogo: <b>setas + OK (bomba) + Voltar (B)</b>.</p>
+  <div id="mirrorHome">
+   <button class="big" id="btnMirrorTV">📺 SOU A TV<br><span class="small">receber a tela do celular (não precisa de ROM)</span></button>
+   <button class="big" id="btnMirrorPhone">📱 ENVIAR PRA TV<br><span class="small">este aparelho tem o jogo — digito o código da TV</span></button>
+  </div>
+  <div id="mirrorTV" style="display:none">
+   <p>📱 No celular, abre o jogo, toca em <b>📺 Enviar pra TV</b> e digita este código:</p>
+   <div id="mirrorCode" style="font-size:72px;font-weight:800;letter-spacing:12px;color:#ffd23f">------</div>
+   <p class="small" id="mirrorTVStatus">Conectando no servidor… ⏳</p>
+  </div>
+  <div id="mirrorPhone" style="display:none">
+   <p>Digite o <b>código da TV</b> (6 letras/números que aparecem nela):</p>
+   <div class="row"><input id="mirrorJoinCode" maxlength="6" placeholder="CÓDIGO DA TV (6)"
+     style="width:220px;text-transform:uppercase;letter-spacing:4px;font-size:22px;text-align:center">
+   <button id="btnMirrorJoin" style="font-size:19px;padding:12px 20px">📺 Enviar</button></div>
+   <p class="small" id="mirrorPhoneStatus">Abre o jogo primeiro (offline ou online), depois envia. 🎮</p>
+  </div>
+  <button class="big" id="btnMirrorStop" style="display:none">⏹️ Parar o espelho</button>
+  <button class="big" id="btnMirrorClose">⬅️ Voltar</button>
+ </div></div>`);
+document.body.appendChild(mirrorScreen);
+const mirrorStage=mirrorEl(`<div id="mirrorStage" style="display:none;position:fixed;inset:0;background:#000;z-index:39">
+ <video id="mirrorVideo" autoplay playsinline style="width:100%;height:100%;object-fit:contain;display:none"></video>
+ <img id="mirrorImg" alt="" style="width:100%;height:100%;object-fit:contain;display:none;image-rendering:pixelated">
+ <div id="mirrorHud" style="position:absolute;left:0;right:0;bottom:0;padding:10px;text-align:center;
+   background:rgba(0,0,0,.55);color:#fff;font-size:18px">📺 Espelho do celular — setas + OK (bomba) + Voltar (B) • segure Voltar pra sair</div>
+</div>`);
+document.body.appendChild(mirrorStage);
+function mirrorStatus(t){const s=mirror.role==='tv'?$('#mirrorTVStatus'):$('#mirrorPhoneStatus');
+  if(s)s.textContent=t;const h=$('#mirrorHud');
+  if(h&&mirror.receiving)h.textContent='📺 '+t+' — setas + OK (bomba) + Voltar (B) • segure Voltar pra sair';}
+function mirrorShow(part){['mirrorHome','mirrorTV','mirrorPhone'].forEach(id=>{
+    document.getElementById(id).style.display=id===part?'':'none'});
+  $('#btnMirrorStop').style.display=mirror.active?'':'none';}
+function openMirror(part){mirrorScreen.style.display='grid';
+  mirrorShow(part||(mirror.active?(mirror.role==='tv'?'mirrorTV':'mirrorPhone'):'mirrorHome'));
+  const f=mirrorScreen.querySelector('#mirrorHome .big,#mirrorJoinCode,#btnMirrorStop,#btnMirrorClose');
+  if(f&&f.offsetParent!==null)try{f.focus()}catch(e){}}
+function closeMirrorScreen(){mirrorScreen.style.display='none'}
+(function mirrorButtons(){
+  const menu=$('#menuScreen .card'),onlineBtn=$('#btnOnline');
+  if(menu&&onlineBtn){const b=mirrorEl(`<button class="big" id="btnMirror">📺 MODO TV (ESPELHO)<br>
+    <span class="small">TV sem ROM mostra o jogo do celular — controle da TV comanda</span></button>`);
+    onlineBtn.insertAdjacentElement('afterend',b);b.onclick=()=>openMirror();}
+  const bar=$('#bar');
+  if(bar){const b=mirrorEl('<button id="btnMirrorBar" title="Modo TV (espelho)">📺</button>');
+    bar.appendChild(b);b.onclick=()=>openMirror();}
+})();
+function mirrorSend(o){if(mirror.ws&&mirror.ws.readyState===1)
+  try{mirror.ws.send(JSON.stringify(o))}catch(e){}}
+async function mirrorConnect(onOpen){
+  const base=mirrorServerBase();
+  try{await fetch(base+'/healthz',{cache:'no-store'})}catch(e){} // acorda o Render
+  const ws=new WebSocket(base.replace(/^http/i,'ws'));mirror.ws=ws;
+  ws.onopen=()=>{if(mirror.ws===ws)onOpen()};
+  ws.onmessage=e=>{let m;try{m=JSON.parse(e.data)}catch(x){return}
+    mirrorOnMsg(m)};
+  ws.onclose=()=>{if(mirror.ws!==ws)return;mirror.ws=null;
+    if(mirror.active&&mirror.wantReconnect){
+      mirrorStatus('Conexão caiu — reconectando sozinho… 🔄');
+      clearTimeout(mirror.reconnectT);
+      mirror.reconnectT=setTimeout(()=>{if(mirror.active)mirrorStart(mirror.role,true)},2000);}};
+  ws.onerror=()=>{try{ws.close()}catch(e){}};}
+function mirrorStart(role,reconnect){
+  mirror.role=role;mirror.active=true;mirror.wantReconnect=true;
+  mirrorShow(role==='tv'?'mirrorTV':'mirrorPhone');
+  mirrorStatus(reconnect?'Reconectando… 🔄':'Conectando no servidor… ⏳');
+  mirrorConnect(()=>{
+    if(role==='tv')mirrorSend({t:'mirrorCreate',code:mirror.code||undefined});
+    else mirrorSend({t:'mirrorJoin',code:mirror.code});});}
+function mirrorNewPC(){
+  mirrorClosePC();
+  const pc=new RTCPeerConnection({iceServers:[
+    {urls:'stun:stun.l.google.com:19302'},{urls:'stun:stun1.l.google.com:19302'}]});
+  mirror.pc=pc;
+  pc.onicecandidate=e=>{if(e.candidate)
+    mirrorSend({t:'mirrorSignal',data:{ice:e.candidate.toJSON()}})};
+  pc.onconnectionstatechange=()=>{
+    if(pc.connectionState==='connected'){mirror.fallback=false;
+      mirrorStopFrames();mirrorStatus(mirror.role==='tv'?
+        'Espelhando do celular 🎉':'Enviando pra TV 🎉')}
+    if(['failed','disconnected'].includes(pc.connectionState)&&
+        mirror.role==='phone'&&mirror.active){
+      mirrorStatus('WebRTC não fechou — enviando por quadros 📶');
+      mirrorStartFrames();}};
+  return pc;}
+function mirrorClosePC(){if(mirror.pc){try{mirror.pc.close()}catch(e){}mirror.pc=null}}
+async function mirrorPhoneOffer(){
+  const canvas=document.querySelector('#game canvas');
+  if(!canvas||!canvas.captureStream){mirrorStartFrames();return}
+  try{
+    const stream=canvas.captureStream(mirrorLite()?20:30);
+    try{const e=window.EJS_emulator;
+      const ac=e&&(e.audioContext||(e.gameManager&&e.gameManager.audioContext));
+      if(ac&&ac.createMediaStreamDestination){
+        const dest=ac.createMediaStreamDestination();
+        if(ac.destination)ac.connect(dest);
+        dest.stream.getAudioTracks().forEach(t=>stream.addTrack(t));}}catch(x){}
+    mirror.stream=stream;
+    const pc=mirrorNewPC();
+    stream.getTracks().forEach(t=>pc.addTrack(t,stream));
+    const offer=await pc.createOffer();await pc.setLocalDescription(offer);
+    mirrorSend({t:'mirrorSignal',data:{sdp:pc.localDescription}});
+    setTimeout(()=>{if(mirror.active&&mirror.role==='phone'&&
+      (!mirror.pc||mirror.pc.connectionState!=='connected'))mirrorStartFrames()},6000);
+  }catch(e){mirrorStartFrames()}}
+function mirrorStartFrames(){
+  if(mirror.role!=='phone'||mirror.frameTimer)return;
+  mirror.fallback=true;
+  const off=document.createElement('canvas');
+  const step=()=>{
+    mirror.frameTimer=null;
+    if(!mirror.active||mirror.role!=='phone')return;
+    const canvas=document.querySelector('#game canvas');
+    if(canvas&&mirror.ws&&mirror.ws.readyState===1&&
+        mirror.ws.bufferedAmount<400000){
+      const lite=mirrorLite();
+      const W=lite?512:768,H=Math.round(W*7/8);
+      off.width=W;off.height=H;
+      try{off.getContext('2d').drawImage(canvas,0,0,W,H);
+        mirror.ackWait=Date.now();
+        off.toBlob(b=>{if(!b)return;
+          const r=new FileReader();
+          r.onload=()=>{const s=String(r.result);
+            mirrorSend({t:'mirrorFrame',data:s.slice(s.indexOf(',')+1),w:W,h:H})};
+          r.readAsDataURL(b)},'image/jpeg',mirror.quality);
+      }catch(e){}
+    }
+    mirror.frameTimer=setTimeout(step,Math.round(1000/mirror.fps));};
+  step();}
+function mirrorStopFrames(){if(mirror.frameTimer){
+  clearTimeout(mirror.frameTimer);mirror.frameTimer=null}}
+function mirrorApplyMask(mask){
+  const player=(typeof net!=='undefined'&&net&&net.myPlayer>=0)?net.myPlayer:0;
+  for(let id=0;id<=11;id++){
+    const down=!!(mask&(1<<id)),was=!!(mirror.appliedMask&(1<<id));
+    if(down!==was&&typeof setLocal==='function')setLocal(player,id,down);}
+  mirror.appliedMask=mask;}
+function mirrorOnMsg(m){
+  if(m.t==='mirrorCode'){mirror.code=m.code;
+    $('#mirrorCode').textContent=m.code;
+    mirrorStatus('Esperando o celular conectar… 📱');return}
+  if(m.t==='mirrorBad'){mirrorStatus('Código da TV não achado 😕 confere o código na TV e tenta de novo.');
+    mirror.active=false;mirror.wantReconnect=false;mirrorShow('mirrorPhone');return}
+  if(m.t==='mirrorPeer'){mirrorStatus('Celular conectou! Preparando a tela… 🎉');return}
+  if(m.t==='mirrorJoined'){mirror.sending=true;
+    mirrorStatus('Conectado na TV! Enviando a tela… 📺');
+    const tryCap=()=>{if(!mirror.active)return;
+      if(document.querySelector('#game canvas'))mirrorPhoneOffer();
+      else{mirrorStatus('Conectado! Agora abre o jogo (offline ou online) que a tela vai pra TV 🎮');
+        mirror.capRetryT=setTimeout(tryCap,1000)}};
+    tryCap();closeMirrorScreen();return}
+  if(m.t==='mirrorSignal'&&m.data){
+    (async()=>{try{
+      if(m.data.sdp&&m.data.sdp.type==='offer'&&mirror.role==='tv'){
+        const pc=mirrorNewPC();
+        pc.ontrack=e=>{const v=$('#mirrorVideo');
+          v.srcObject=e.streams[0];v.style.display='block';
+          $('#mirrorImg').style.display='none';
+          mirrorStage.style.display='block';mirror.receiving=true;
+          closeMirrorScreen();mirrorStatus('Espelhando do celular 🎉');
+          v.play&&v.play().catch(()=>{})};
+        await pc.setRemoteDescription(m.data.sdp);
+        const ans=await pc.createAnswer();await pc.setLocalDescription(ans);
+        mirrorSend({t:'mirrorSignal',data:{sdp:pc.localDescription}});
+      }else if(m.data.sdp&&mirror.pc){
+        await mirror.pc.setRemoteDescription(m.data.sdp);
+      }else if(m.data.ice&&mirror.pc){
+        await mirror.pc.addIceCandidate(m.data.ice).catch(()=>{});
+      }}catch(e){if(mirror.role==='phone')mirrorStartFrames()}})();
+    return}
+  if(m.t==='mirrorFrame'&&mirror.role==='tv'){
+    const img=$('#mirrorImg');
+    img.src='data:image/jpeg;base64,'+m.data;
+    img.style.display='block';$('#mirrorVideo').style.display='none';
+    mirrorStage.style.display='block';
+    if(!mirror.receiving){mirror.receiving=true;closeMirrorScreen();
+      mirrorStatus('Espelhando do celular 🎉')}
+    mirror.frames++;mirror.lastFrameAt=Date.now();
+    mirrorSend({t:'mirrorAck'});return}
+  if(m.t==='mirrorAck'&&mirror.role==='phone'){
+    const lat=Date.now()-(mirror.ackWait||Date.now());
+    if(lat>450){mirror.fps=Math.max(6,mirror.fps-3);
+      mirror.quality=Math.max(.35,mirror.quality-.08)}
+    else if(lat<160&&!mirrorLite()){mirror.fps=Math.min(24,mirror.fps+2);
+      mirror.quality=Math.min(.7,mirror.quality+.04)}
+    return}
+  if(m.t==='mirrorInput'&&mirror.role==='phone'){
+    if(Number.isInteger(m.mask))mirrorApplyMask(m.mask&0xfff);return}
+  if(m.t==='mirrorPeerLeft'){
+    if(mirror.role==='tv'){mirror.receiving=false;mirror.frames=0;
+      mirrorStage.style.display='none';mirrorClosePC();
+      openMirror('mirrorTV');
+      mirrorStatus('Celular saiu — esperando conectar de novo no mesmo código… 📱')}
+    else{mirror.sending=false;mirrorStopFrames();mirrorClosePC();
+      mirrorApplyMask(0);openMirror('mirrorPhone');
+      mirrorStatus('A TV saiu 😕 confere o código e envia de novo.')}
+    return}
+  if(m.t==='mirrorStopped'){mirrorStop(true);return}}
+function mirrorStop(remote){
+  if(!remote)mirrorSend({t:'mirrorStop'});
+  mirror.active=false;mirror.wantReconnect=false;mirror.receiving=false;
+  mirror.sending=false;mirror.fallback=false;mirror.mask=0;
+  clearTimeout(mirror.reconnectT);clearTimeout(mirror.capRetryT);
+  mirrorStopFrames();mirrorClosePC();
+  if(mirror.stream){mirror.stream.getTracks().forEach(t=>{try{t.stop()}catch(e){}});
+    mirror.stream=null}
+  mirrorApplyMask(0);
+  const v=$('#mirrorVideo');if(v){try{v.pause()}catch(e){}v.srcObject=null}
+  mirrorStage.style.display='none';
+  if(mirror.ws){try{mirror.ws.close()}catch(e){}mirror.ws=null}
+  mirrorShow('mirrorHome');
+  if(remote)toast('📺 Espelho parado do outro lado');}
+$('#btnMirrorTV').onclick=()=>mirrorStart('tv');
+$('#btnMirrorPhone').onclick=()=>{mirrorShow('mirrorPhone');
+  try{$('#mirrorJoinCode').focus()}catch(e){}};
+$('#btnMirrorJoin').onclick=()=>{
+  const code=($('#mirrorJoinCode').value||'').toUpperCase().trim();
+  if(code.length!==6){mirrorStatus('Digita o código de 6 letras/números que aparece na TV 📺');return}
+  mirror.code=code;mirrorStart('phone')};
+$('#mirrorJoinCode').addEventListener('keydown',e=>{
+  if(e.key==='Enter'){e.preventDefault();$('#btnMirrorJoin').click()}});
+$('#btnMirrorStop').onclick=()=>{mirrorStop(false);closeMirrorScreen();
+  toast('📺 Espelho parado')};
+$('#btnMirrorClose').onclick=closeMirrorScreen;
+const MIRROR_KEYS={ArrowUp:4,ArrowDown:5,ArrowLeft:6,ArrowRight:7,
+  Enter:8,' ':8,MediaPlayPause:3,MediaStop:2,
+  ColorF0Red:9,ColorF1Green:1,ColorF2Yellow:2,ColorF3Blue:3};
+function mirrorKeyId(e){
+  if(MIRROR_KEYS[e.key]!==undefined)return MIRROR_KEYS[e.key];
+  if(['Escape','BrowserBack','GoBack','XF86Back','Backspace'].includes(e.key)||
+     e.keyCode===461||e.keyCode===10009||e.keyCode===8)return 0;
+  return -1}
+addEventListener('keydown',e=>{
+  if(!mirror.receiving||mirror.role!=='tv')return;
+  const id=mirrorKeyId(e);if(id<0)return;
+  e.preventDefault();e.stopImmediatePropagation();
+  if(id===0&&!e.repeat)mirror.backHeldAt=Date.now();
+  const nm=mirror.mask|(1<<id);
+  if(nm!==mirror.mask){mirror.mask=nm;mirrorSend({t:'mirrorInput',mask:nm})}
+},true);
+addEventListener('keyup',e=>{
+  if(!mirror.receiving||mirror.role!=='tv')return;
+  const id=mirrorKeyId(e);if(id<0)return;
+  e.preventDefault();e.stopImmediatePropagation();
+  if(id===0&&mirror.backHeldAt&&Date.now()-mirror.backHeldAt>900){
+    mirror.backHeldAt=0;mirror.mask=0;mirrorSend({t:'mirrorInput',mask:0});
+    mirrorStop(false);toast('📺 Espelho parado');return}
+  mirror.backHeldAt=0;
+  const nm=mirror.mask&~(1<<id);
+  if(nm!==mirror.mask){mirror.mask=nm;mirrorSend({t:'mirrorInput',mask:nm})}
+},true);
+setInterval(()=>{if(mirror.receiving&&mirror.role==='tv')
+  mirrorSend({t:'mirrorInput',mask:mirror.mask})},300);
+window.__bm5Mirror={mirror,openMirror,mirrorStart,mirrorStop,mirrorStartFrames,
+  get receiving(){return mirror.receiving},get sending(){return mirror.sending},
+  get code(){return mirror.code},get frames(){return mirror.frames}};
+
 window.__bm5={get mappings(){return mappings},setLocal,net,announce,applyAspect,applyFilter,localState,perf,setPerfMode,
   probeOnce,evaluateFrames,weakRenderer,classifyPerf,detectTV,moveFocus,goBack,
   sendChat,receiveChat,toggleChat,refreshLobby,get booted(){return booted},
