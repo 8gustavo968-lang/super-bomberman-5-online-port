@@ -1,78 +1,74 @@
-# 💣 Super Bomberman 5 Online Port
+# Explosão Pixel — arena retrô online
 
-Site pra jogar **Super Bomberman 5** (SNES) no navegador — offline ou online
-(até 5 jogadores + fila de espectadores), com sala **pública** (lista/lobby, entra sem código) ou **privada** por código.
+> **Retrô leve, online rápido e sem frescura.**
 
-**Sem ROM no repositório:** cada jogador carrega a própria ROM do aparelho
-(o arquivo fica só no navegador, nunca sobe pra lugar nenhum).
+Projeto brasileiro para jogar batalhas retrô com amigos em quase qualquer tela: celular, iPhone, PC, Android TV e Fire TV pelo navegador.
 
-Feito com EmulatorJS (snes9x) + servidor Node puro (sem dependências).
+**Jogar no site:** https://8gustavo968-lang.github.io/super-bomberman-5-online-port/
 
----
+## Como funciona
 
-## 🌐 Online pelo Render grátis (recomendado)
+1. Abra o site.
+2. Carregue **a sua própria ROM** do jogo compatível. O arquivo fica no seu navegador e não é enviado para o repositório.
+3. Escolha como quer jogar:
+   - **🎮 Offline:** até 4 controles no mesmo aparelho.
+   - **🌐 Online:** crie uma sala pública ou privada e chame a galera.
+   - **📺 Modo TV:** a TV mostra um código e o celular envia a tela do jogo para ela.
+
+## Recursos
+
+- 🌍 Salas públicas listadas para entrar com um toque
+- 🔐 Salas privadas com código de 6 caracteres
+- 👥 Até 5 jogadores na batalha + fila para quem chegar depois
+- 💬 Bate-papo na sala, com frases rápidas para controle remoto
+- 📺 Modo TV por espelho, sem precisar carregar ROM na TV
+- 🎮 Mapeamento de teclas, controle físico, teclado e controle remoto
+- 🕹️ Pré-mapeação de TV: setas, **OK** como ação principal e **Voltar** como B
+- 🚀 Modo leve automático para aparelhos fracos, tablets e TVs
+- 🎨 Filtros e proporção ajustáveis, sem cortar o jogo
+- 🔊 Anunciador em português brasileiro
+- 📱 Interface pensada para toque, mouse, teclado e D-pad
+
+## Plataformas
+
+| Plataforma | Como jogar |
+|---|---|
+| Android | Navegador ou app pessoal de testes |
+| iPhone/iPad | Safari |
+| PC | Chrome, Edge ou Firefox |
+| Android TV / Aiwa | Navegador da TV ou app pessoal de testes |
+| Fire TV | Navegador Silk; o Modo TV dispensa instalar APK |
+
+## Criar uma sala em 3 toques
+
+1. Toque em **🌐 ONLINE**.
+2. Toque em **🏠 Criar sala**.
+3. Escolha **🌍 Pública** para aparecer na lista ou **🔐 Privada** para gerar um código.
+
+Para entrar, toque numa sala pública da lista ou use **🔑 Entrar com código**.
+
+## Aviso importante
+
+Este é um projeto de fã, sem afiliação com Konami ou Hudson. O site público **não distribui ROM**: cada jogador carrega a própria cópia do jogo. Não envie ROMs, códigos privados ou arquivos protegidos por direitos autorais para este repositório.
+
+## Equipe
+
+**Explosão Pixel** — retrô leve, online rápido e sem frescura.
+
+## Servidor das salas
 
 O site fica no **GitHub Pages** e o servidor das salas roda no **Render**
-(plano Free). São dois passos únicos:
+(plano Free), já ligado no site — é só abrir e jogar. No plano grátis, o
+servidor dorme depois de 15 minutos sem uso e leva cerca de 1 minuto pra
+acordar na primeira conexão; o site avisa e tenta de novo sozinho.
 
-### 1. Subir o servidor no Render
+Para subir o seu próprio servidor: **New → Blueprint** no Render,
+conecte este repositório e clique em **Apply** — o `render.yaml` já
+configura tudo (web service Free, start `node server.js`, health check
+em `/healthz`). Depois, cole o endereço do serviço no campo
+**“Servidor da sala”** do site ou use `?server=https://seu-servidor.onrender.com`.
 
-1. Crie conta grátis em [render.com](https://render.com) (pode entrar com o GitHub)
-2. Clique em **New → Blueprint**
-3. Conecte este repositório (`super-bomberman-5-online-port`) e clique em **Apply**
-   — o arquivo `render.yaml` já configura tudo: web service **Free**,
-   start `node server.js`, health check em `/healthz`
-4. Espere o deploy ficar **Live** e copie o endereço do serviço,
-   algo como `https://super-bomberman-5-salas.onrender.com`
-
-> Sem Blueprint também dá: **New → Web Service** → conecte o repo →
-> plano **Free** → Build Command vazio → Start Command `node server.js`.
-> Não precisa definir `PORT` (o Render manda sozinho) nem `SITE_CODE`.
-
-### 2. Ligar o site ao servidor
-
-✅ **Já está ligado:** o `index.html` já vem com
-`DEFAULT_SERVER = https://super-bomberman-5-salas.onrender.com` — a galera
-não precisa colar nada, é só abrir o site e jogar. (Se um dia trocar o
-servidor, dá pra colar outro endereço no campo **“Servidor da sala”** ou
-usar o link com `?server=https://seu-servidor.onrender.com`.)
-
-### ⚠️ Plano grátis dorme
-
-No Free, o servidor **dorme depois de 15 minutos sem ninguém usando** e leva
-**cerca de 1 minuto pra acordar** na primeira conexão. O site já mostra
-“Acordando o servidor…” e tenta de novo sozinho — é só esperar. Enquanto a
-galera tá jogando, ele fica acordado. São 750 horas grátis por mês.
-
-Abrir o endereço do servidor no navegador mostra a página de status e também
-acorda ele.
-
----
-
-## 🎮 Como jogar
-
-1. Abra o site e escolha **sua ROM** (.smc, .sfc ou .zip)
-2. Escolha:
-   - **🎮 Modo Offline** → até 4 controles no mesmo aparelho
-   - **🌐 Modo Online** → escolha uma **🌍 sala pública** na lista (entra
-     com um toque, sem código), ou crie a sua: **pública** (aparece na
-     lista pra qualquer um) ou **🔐 privada** (só entra quem tiver o código
-     de 6 caracteres). Até 5 jogam; do 6º em diante fica na fila assistindo
-     e assume quando alguém sair
-3. No jogo, o dono escolhe o modo batalha com o número de jogadores da sala.
-   Todo mundo precisa carregar a **mesma ROM**
-4. Controles físicos (Bluetooth/USB) funcionam automático, com mapeamento
-   manual nos ajustes. Teclado: Jogador 1 = setas + Z/X/A/S + Enter;
-   Jogador 2 = WASD + F/G/R/T + Espaço. No celular tem botões na tela
-5. Botão **🔄** sincroniza o estado com a sala se der alguma deriva
-
-Sem endereço de servidor no campo, a sala online é **direta entre os
-navegadores** (WebRTC): funciona, mas pode falhar em algumas redes e o dono
-precisa deixar a aba aberta. Com o Render, funciona de qualquer rede.
-
----
-
-## 🖥️ Rodar no seu PC (opcional)
+## Rodar no seu PC (opcional)
 
 Com Node.js instalado, na pasta do repositório:
 
@@ -81,27 +77,15 @@ node server.js
 ```
 
 Isso sobe só o servidor das salas (status em `http://localhost:8080`).
-Pra usar como servidor, cole `http://SEU-IP:8080` no campo do site —
-só funciona pra quem estiver no mesmo Wi-Fi. (O `LIGAR-NO-PC.bat` é do
-pacote privado antigo, com código de entrada.)
-
----
-
-## ⚙️ Recursos
-
-- Salas online até 5 jogadores + fila de espectadores: públicas no lobby (sem código) e privadas com código de 6 caracteres
-- Offline até 4 controles; celular, iPhone, PC e Android TV
-- Gráfico tratado leve (HD cores vivas, Nítido, CRT), proporção ajustável
-- Dublagem pt-BR (anunciador por cima do jogo, retransmitida pra sala)
-- Salvar/carregar estado, mapeamento de controle por jogador
+Teclado no jogo: Jogador 1 = setas + Z/X/A/S + Enter;
+Jogador 2 = WASD + F/G/R/T + Espaço. Todo mundo na sala precisa
+carregar a **mesma ROM**.
 
 ## Arquivos
 
-| Arquivo       | Função                                             |
-|---------------|----------------------------------------------------|
+| Arquivo       | Função                                              |
+|---------------|-----------------------------------------------------|
 | `index.html`  | Site (GitHub Pages) — cada um carrega a própria ROM |
-| `server.js`   | Servidor das salas online (Render ou PC)           |
-| `render.yaml` | Blueprint do Render (web service Free)             |
-| `package.json`| Start do servidor (`node server.js`)               |
-
-Feito pra relíquia 💣
+| `server.js`   | Servidor das salas online (Render ou PC)            |
+| `render.yaml` | Blueprint do Render (web service Free)              |
+| `package.json`| Start do servidor (`node server.js`)                |
