@@ -449,18 +449,66 @@ function requireRom(){if(romUrl)return true;
   toast(PRIV?'⏳ A ROM da página privada ainda tá carregando…':'📂 Escolha sua ROM primeiro!');
   if(!PRIV){$('#menuScreen').style.display='grid';$('#onlineScreen').style.display='none'}
   return false}
-if(PRIV){ // mesmo jogo/online, só pula a etapa de escolher a ROM (TV sem arquivo)
+/* ROM guardada no navegador (só página privada): depois do 1º envio,
+   abre direto mesmo se o servidor dormir/reiniciar e esquecer a dele. */
+function idbRom(mode,val){return new Promise(res=>{
+  if(!window.indexedDB)return res(null);
+  try{const rq=indexedDB.open('bm5-privado',1);
+    rq.onupgradeneeded=()=>rq.result.createObjectStore('rom');
+    rq.onerror=()=>res(null);
+    rq.onsuccess=()=>{try{const tx=rq.result.transaction('rom',mode==='put'?'readwrite':'readonly');
+      const st=tx.objectStore('rom');
+      const op=mode==='put'?st.put(val,'atual'):st.get('atual');
+      op.onsuccess=()=>res(op.result||null);op.onerror=()=>res(null)}
+      catch(e){res(null)}}}catch(e){res(null)}})}
+function privRomReady(blob,name,origem){
+  if(romUrl)URL.revokeObjectURL(romUrl);
+  romUrl=URL.createObjectURL(blob);romName=name||'ROM';
   $('#romPick').style.display='none';
-  $('#romStatus').textContent='⏳ Carregando a ROM guardada no servidor…';
-  fetch(PRIV.romUrl,{credentials:'same-origin',cache:'no-store'})
-    .then(r=>{if(!r.ok)throw new Error(r.status);return r.blob()})
-    .then(b=>{romUrl=URL.createObjectURL(b);romName=PRIV.romName||'ROM';
-      $('#romStatus').innerHTML='✅ ROM pronta (<b></b>) — é só escolher o modo!';
-      $('#romStatus b').textContent=romName;
-      if(mode==='online'&&net.code){$('#menuScreen').style.display='none';
-        $('#onlineScreen').style.display='grid';focusEl($('#btnPlayOnline'))}})
-    .catch(()=>{$('#romStatus').innerHTML='😕 Não achei a ROM no servidor (ele pode ter dormido/reiniciado e esquecido). '+
-      '<a href="'+PRIV.uploadUrl+'" style="color:#ffd23f">Enviar a ROM de novo</a>'});
+  $('#romStatus').innerHTML='✅ ROM pronta (<b></b>)'+origem+' — é só escolher o modo!';
+  $('#romStatus b').textContent=romName;
+  if(mode==='online'&&net.code){$('#menuScreen').style.display='none';
+    $('#onlineScreen').style.display='grid';focusEl($('#btnPlayOnline'))}
+  else if(perf.isTV)focusEl($('#btnOnline'))}
+function privPostRom(blob,name){ // deixa o servidor com a ROM p/ outros aparelhos
+  return fetch('/privado/rom',{method:'POST',credentials:'same-origin',
+    headers:{'Content-Type':'application/octet-stream',
+      'X-Rom-Name':encodeURIComponent(name)},body:blob}).catch(()=>{})}
+async function privFetchServerRom(){
+  const r=await fetch('/privado/rom',{credentials:'same-origin',cache:'no-store'});
+  if(!r.ok)throw new Error(r.status);
+  const b=await r.blob();
+  let name=PRIV.romName;
+  try{const st=await (await fetch('/privado/status',{credentials:'same-origin',cache:'no-store'})).json();
+    if(st.romName)name=st.romName}catch(e){}
+  await idbRom('put',{blob:b,name:name||'rom.smc',at:Date.now()});
+  privRomReady(b,name,'');return true}
+if(PRIV){ // mesmo jogo/online; ROM: servidor -> navegador guardado -> botão grande
+  $('#romLabel').textContent='Enviar a ROM do jogo (.smc, .sfc ou .zip)';
+  const sub=$('#menuScreen .card p.small');
+  if(sub)sub.innerHTML='🔐 Página privada do dono — jogo já com a ROM, mesmas salas do site público.';
+  $('#romStatus').textContent='⏳ Procurando a ROM guardada…';
+  (async()=>{
+    if(PRIV.romUrl){try{await privFetchServerRom();return}catch(e){}}
+    const saved=await idbRom('get');
+    if(saved&&saved.blob){privRomReady(saved.blob,saved.name,' (guardada neste aparelho)');
+      privPostRom(saved.blob,saved.name||'rom.smc');return}
+    // sem ROM em lugar nenhum: botão grande focável + espera envio pelo celular
+    $('#romPick').style.display='block';
+    $('#romStatus').innerHTML='📁 Toque no botão amarelo e escolha o arquivo da ROM. '+
+      'O navegador não consegue procurar os arquivos da TV sozinho.<br>'+
+      '🔎 No seletor, procure por <b>Bomberman</b>, <b>Super Bomberman 5</b> ou <b>rom</b>.<br>'+
+      '📱 <b>Ou envie pelo celular:</b> abra esta mesma página privada nele, '+
+      'envie a ROM por lá e esta tela abre o jogo sozinha. '+
+      'Depois do primeiro envio fica guardada aqui e abre direto.';
+    if(perf.isTV)focusEl($('#romPick'));
+    const poll=setInterval(async()=>{
+      if(romUrl){clearInterval(poll);return}
+      try{const st=await (await fetch('/privado/status',
+        {credentials:'same-origin',cache:'no-store'})).json();
+        if(st.hasRom){clearInterval(poll);await privFetchServerRom()}}catch(e){}
+    },4000);
+  })();
   const trocar=document.createElement('p');trocar.className='small';
   trocar.innerHTML='<a style="color:#9ad" href="'+PRIV.uploadUrl+'">Enviar outra ROM pro servidor</a>';
   $('#menuScreen .card').appendChild(trocar);
@@ -468,6 +516,8 @@ if(PRIV){ // mesmo jogo/online, só pula a etapa de escolher a ROM (TV sem arqui
 $('#romFile').addEventListener('change',e=>{const f=e.target.files[0];if(!f)return;
   if(romUrl)URL.revokeObjectURL(romUrl);
   romUrl=URL.createObjectURL(f);romName=f.name;
+  if(PRIV){idbRom('put',{blob:f,name:f.name,at:Date.now()});privPostRom(f,f.name);
+    $('#romPick').style.display='none'}
   $('#romLabel').textContent='✅ '+f.name;
   $('#romStatus').innerHTML='ROM pronta! 🎉 Ela fica só no seu aparelho. Agora escolha o modo:';
   toast('ROM carregada: '+f.name);
@@ -1037,7 +1087,7 @@ showBar();
 /* atalho de teste/direto: ?mode=offline abre direto no jogo */
 const q=new URLSearchParams(location.search);
 if(q.get('mode')==='offline')$('#btnOffline').click();
-if(perf.isTV)focusEl(PRIV?$('#btnOnline'):$('#romPick'));
+if(perf.isTV)focusEl(PRIV&&PRIV.romUrl?$('#btnOnline'):$('#romPick'));
 window.__bm5={setLocal,net,announce,applyAspect,applyFilter,localState,perf,setPerfMode,
   probeOnce,evaluateFrames,weakRenderer,classifyPerf,detectTV,moveFocus,goBack,
   sendChat,receiveChat,toggleChat,refreshLobby,get booted(){return booted},

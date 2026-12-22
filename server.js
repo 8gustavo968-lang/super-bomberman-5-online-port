@@ -109,25 +109,49 @@ function uploadPage(){const cur = privRom ?
    (${(privRom.buf.length/1048576).toFixed(1)} MB). Enviar outra troca a atual.</p>` : '';
   return privPage('📂 Enviar a ROM', `
 <div style="font-size:64px">💣</div><h1>Enviar a ROM uma vez</h1>
-<p>Escolha o arquivo da sua ROM (.smc, .sfc ou .zip, até 8 MB).
-Ela fica guardada <b>só na memória do servidor</b> — nunca vai pro
-repositório nem fica salva em disco.</p>
-<p class="small">⚠️ Se o servidor dormir ou reiniciar (plano grátis dorme
-após ~15 min sem uso), ele <b>esquece a ROM</b> e esta tela pede pra
-enviar de novo. É só enviar outra vez, rapidinho. 👍</p>
+<p>O navegador <b>não consegue procurar os arquivos da TV sozinho</b> —
+é só tocar no botão grande aqui embaixo e escolher o arquivo
+(.smc, .sfc ou .zip, até 8 MB). 📁</p>
+<p class="small">🔎 No seletor de arquivos, procure por <b>Bomberman</b>,
+<b>Super Bomberman 5</b> ou <b>rom</b>.</p>
+<p class="small">📱 <b>Jeito mais fácil:</b> abra esta mesma página privada
+no <b>celular</b> e envie a ROM por lá — a TV percebe sozinha e abre o
+jogo pronta, sem você tocar em nada nela. Depois do primeiro envio, a
+ROM fica guardada no navegador da TV e abre direto nas próximas vezes,
+mesmo se o servidor dormir. 🎉</p>
 ${cur}
-<input type="file" id="f" accept=".smc,.sfc,.zip" autofocus>
-<button id="go">📤 Enviar e jogar</button>
+<label id="pick" tabindex="0" role="button" style="display:block;background:#ffd23f;color:#111;font-weight:700;font-size:30px;padding:26px 20px;border-radius:16px;cursor:pointer;margin:14px 0">
+📁 Enviar a ROM do jogo
+<input type="file" id="f" accept=".smc,.sfc,.zip" style="position:absolute;left:-9999px;width:1px;height:1px;opacity:0">
+</label>
+<p id="chosen" class="small"></p>
+<button id="go" style="font-size:28px;padding:22px">📤 Enviar e jogar</button>
 ${privRom ? '<button id="del">🗑️ Apagar a ROM da memória</button>' : ''}
 <p id="msg"></p>
 <script>
 var k=new URLSearchParams(location.search).get('k');
 var suffix=k?'?k='+encodeURIComponent(k):'';
-var msg=document.getElementById('msg');
+var msg=document.getElementById('msg'),fileEl=document.getElementById('f');
+var pick=document.getElementById('pick');
+pick.addEventListener('keydown',function(e){
+  if(e.key==='Enter'||e.key===' '){e.preventDefault();fileEl.click()}});
+fileEl.addEventListener('change',function(){
+  var f=fileEl.files[0];
+  document.getElementById('chosen').textContent=f?
+    ('Arquivo escolhido: '+f.name+' — agora toque em 📤 Enviar e jogar'):'';
+  if(f)document.getElementById('go').focus()});
+function idbSave(blob,name){return new Promise(function(res){
+  try{var rq=indexedDB.open('bm5-privado',1);
+    rq.onupgradeneeded=function(){rq.result.createObjectStore('rom')};
+    rq.onsuccess=function(){try{var tx=rq.result.transaction('rom','readwrite');
+      tx.objectStore('rom').put({blob:blob,name:name,at:Date.now()},'atual');
+      tx.oncomplete=function(){res(true)};tx.onerror=function(){res(false)}}
+      catch(e){res(false)}};
+    rq.onerror=function(){res(false)}}catch(e){res(false)}})}
 document.getElementById('go').onclick=async function(){
-  var f=document.getElementById('f').files[0];
-  if(!f){msg.textContent='Escolha o arquivo da ROM primeiro 📂';return}
-  if(!/\\.(smc|sfc|zip)$/i.test(f.name)){msg.textContent='Só aceito .smc, .sfc ou .zip 😕';return}
+  var f=fileEl.files[0];
+  if(!f){msg.textContent='Toque no botão amarelo 📁 e escolha o arquivo primeiro';pick.focus();return}
+  if(!/\.(smc|sfc|zip)$/i.test(f.name)){msg.textContent='Só aceito .smc, .sfc ou .zip 😕';return}
   if(f.size>8*1024*1024){msg.textContent='Arquivo grande demais (máximo 8 MB) 😕';return}
   msg.textContent='Enviando '+(f.size/1048576).toFixed(1)+' MB… ⏳';
   try{
@@ -135,7 +159,8 @@ document.getElementById('go').onclick=async function(){
       headers:{'Content-Type':'application/octet-stream',
         'X-Rom-Name':encodeURIComponent(f.name)},body:f});
     var d=await r.json().catch(function(){return{}});
-    if(r.ok&&d.ok){msg.textContent='ROM guardada! Abrindo o jogo… 🎉';
+    if(r.ok&&d.ok){await idbSave(f,f.name);
+      msg.textContent='ROM guardada! Abrindo o jogo… 🎉';
       location.href='/privado'+suffix}
     else msg.textContent='Não consegui guardar: '+(d.error||('erro '+r.status))+' 😕';
   }catch(e){msg.textContent='Falhou o envio, confere a internet e tenta de novo 😕'}
@@ -144,6 +169,13 @@ var del=document.getElementById('del');
 if(del)del.onclick=async function(){
   await fetch('/privado/apagar'+suffix,{method:'POST',credentials:'same-origin'});
   location.reload()};
+// se enviar pelo celular, esta tela (TV) percebe e abre o jogo sozinha
+var tinhaRom=${privRom ? 'true' : 'false'};
+if(!tinhaRom)setInterval(async function(){
+  try{var r=await fetch('/privado/status'+suffix,{credentials:'same-origin',cache:'no-store'});
+    var d=await r.json();if(d&&d.hasRom)location.href='/privado'+suffix}catch(e){}
+},4000);
+pick.focus();
 </script>`)}
 function handlePrivate(req, res, url){
   const p = url.pathname.replace(/\/+$/, '') || '/privado';
@@ -170,6 +202,10 @@ function handlePrivate(req, res, url){
           'Content-Type':'text/html; charset=utf-8'});
         res.end(loginPage(true));}});
     return;
+  }
+  if (p === '/privado/status' && req.method === 'GET') {
+    if (!auth) return notFound();
+    return json(200, {ok:true, hasRom:!!privRom, romName:privRom?privRom.name:null});
   }
   if (p === '/privado/rom' && req.method === 'GET') {
     if (!auth || !privRom) return notFound();
@@ -219,7 +255,7 @@ function handlePrivate(req, res, url){
     return;
   }
   if (auth === 'code') grantPriv(req, res);
-  if (!privRom || url.searchParams.get('trocar') === '1') {
+  if (url.searchParams.get('trocar') === '1') {
     res.writeHead(200, {...PRIV_HEADERS,
       'Content-Type':'text/html; charset=utf-8'});
     res.end(uploadPage());
@@ -230,8 +266,8 @@ function handlePrivate(req, res, url){
     if (e) {res.writeHead(500, PRIV_HEADERS);res.end('erro');return;}
     const inject = '<meta name="referrer" content="no-referrer"><script>' +
       'window.__BM5_PRIVATE__=' + JSON.stringify({
-        romUrl:'/privado/rom', uploadUrl:'/privado?trocar=1',
-        romName:privRom.name}) + ';</script>';
+        romUrl:privRom?'/privado/rom':null, uploadUrl:'/privado?trocar=1',
+        romName:privRom?privRom.name:null}) + ';</script>';
     html = html.includes('</head>') ?
       html.replace('</head>', inject + '</head>') : inject + html;
     res.writeHead(200, {...PRIV_HEADERS,
@@ -246,14 +282,14 @@ const server = http.createServer((req, res) => {
   if (url.pathname === '/healthz' || url.pathname === '/api/ping') {
     res.writeHead(200, {'Content-Type':'application/json',
       'Access-Control-Allow-Origin':'*','Cache-Control':'no-store'});
-    res.end(JSON.stringify({ok:true, service:'bomberman5-salas', version:'2.1', rooms:rooms.size}));
+    res.end(JSON.stringify({ok:true, service:'bomberman5-salas', version:'2.2', rooms:rooms.size}));
     return;
   }
   // Lobby: lista das salas PÚBLICAS (privadas nunca aparecem aqui).
   if (url.pathname === '/api/rooms') {
     res.writeHead(200, {'Content-Type':'application/json',
       'Access-Control-Allow-Origin':'*','Cache-Control':'no-store'});
-    res.end(JSON.stringify({ok:true, version:'2.1', rooms:publicRooms()}));
+    res.end(JSON.stringify({ok:true, version:'2.2', rooms:publicRooms()}));
     return;
   }
   if (url.pathname === '/privado' || url.pathname.startsWith('/privado/')) {
