@@ -191,11 +191,13 @@ body.light #chatPanel{background:#111}
       <button data-say="Ah não! Você foi atingido!">💥 Derrota</button>
       <button data-say="Três... dois... um... vai!">⏱️ Contagem</button></div>
     <p class="small">A dublagem é um anunciador em português por cima do jogo. Os textos e menus continuam os originais do cartucho.</p>
-    <h3>🎮 Mapeamento manual do controle</h3>
+    <h3>⚙️ Mapear teclas e controle</h3>
+    <div class="row"><button id="mapPresetTV">📺 Preset: Controle de TV</button><button id="mapResetAll">↩️ Restaurar padrão</button></div>
+    <p class="small">Preset TV pronto: setas do controle = direcional, OK = A (bomba/confirmar), Voltar = B, botões de cor/mídia = X/Y/START/SELECT. Nos menus, setas navegam e OK confirma.</p>
     <div class="row">Jogador: <select id="mapPlayer"><option value="0">1</option><option value="1">2</option><option value="2">3</option><option value="3">4</option><option value="4">5</option></select>
     <button id="mapReset">Voltar ao automático</button></div>
     <div id="mapList"></div>
-    <p class="small">Toque em "Mapear" e aperte o botão (ou mova o analógico) no controle. Teclado do Jogador 1: setas + Z/X/A/S + Enter. Jogador 2: WASD + F/G/R/T + Espaço.</p>
+    <p class="small">Toque numa ação em "Mapear" e aperte a tecla/botão do controle de TV, teclado ou controle físico pra gravar. Fica salvo neste aparelho. Teclado do Jogador 1: setas + Z/X/A/S + Enter. Jogador 2: WASD + F/G/R/T + Espaço.</p>
     <h3>🔎 Diagnóstico</h3><div class="small" id="diag">Nenhum controle detectado ainda.</div>
   </div>
  </div>
@@ -359,8 +361,9 @@ addEventListener('keydown',e=>{
   const inField=tag==='INPUT'||tag==='SELECT'||tag==='TEXTAREA';
   const isBack=BACK_KEYS.includes(e.key)||e.keyCode===461||e.keyCode===10009||
     (e.key==='Backspace'&&!inField);
-  if(isBack&&(overlayOpen()||$('#menuScreen').style.display==='none')){
+  if(isBack&&overlayOpen()){
     e.preventDefault();e.stopPropagation();goBack();return}
+  if(isBack&&!overlayOpen())return; // jogando: Voltar é o B (preset TV), não sai do jogo
   if(!overlayOpen())return; // jogando: setas/Enter são do jogo
   const dirs={ArrowUp:'up',ArrowDown:'down',ArrowLeft:'left',ArrowRight:'right'};
   if(dirs[e.key]){
@@ -911,18 +914,32 @@ applyAspect(store.get('aspect','fit'));
 const KEYMAPS=[
  {ArrowUp:4,ArrowDown:5,ArrowLeft:6,ArrowRight:7,KeyS:8,KeyX:0,KeyA:9,KeyZ:1,Enter:3,ShiftRight:2,KeyQ:10,KeyW:11},
  {KeyW:4,KeyS:5,KeyA:6,KeyD:7,KeyH:8,KeyG:0,KeyT:9,KeyF:1,Space:3,KeyV:2,KeyR:10,KeyY:11}];
+function mappedKeyId(e){ // tecla gravada no Mapear teclas / preset TV
+  const codes=[e.code,e.key];let found=null;
+  for(let p=0;p<5;p++){const m=mappings[p]||{};
+    for(const [action,,id] of ACTIONS){const spec=m[action];
+      if(spec&&spec.t==='key'&&(codes.includes(spec.code)||
+        (TV_ALT[spec.code]||[]).some(c=>codes.includes(c))))
+        found={player:mode==='online'?net.myPlayer:p,id}}}
+  return found}
 addEventListener('keydown',e=>{if(captureKey(e))return;
   if(e.target.tagName==='INPUT'||e.target.tagName==='SELECT')return;
+  const mk=(typeof mappings!=='undefined')?mappedKeyId(e):null;
+  if(mk&&!overlayOpen()){setLocal(mk.player,mk.id,true);e.preventDefault();return}
   KEYMAPS.forEach((m,p)=>{const id=m[e.code];if(id!==undefined){
     if(mode==='online'&&p>0)return; // online: teclado é só do meu boneco
     setLocal(mode==='online'?net.myPlayer:p,id,true);e.preventDefault()}})});
-addEventListener('keyup',e=>{KEYMAPS.forEach((m,p)=>{const id=m[e.code];if(id!==undefined)
+addEventListener('keyup',e=>{
+  const mk=(typeof mappings!=='undefined')?mappedKeyId(e):null;
+  if(mk)setLocal(mk.player,mk.id,false);
+  KEYMAPS.forEach((m,p)=>{const id=m[e.code];if(id!==undefined)
   setLocal(mode==='online'?net.myPlayer:p,id,false)})});
 /* ---------- controles físicos: automático + manual (botão e analógico) ---------- */
 let mappings=store.get('mappings',{}); // {player:{action:{t:'btn'|'axis',i,sign}}}
 const AUTO_BTN={a:[0],b:[1],x:[2],y:[3],l:[4],r:[5],select:[8],start:[9],up:[12],down:[13],left:[14],right:[15]};
 let capturing=null; // {player,action}
-function specLabel(s){if(!s)return 'automático';return s.t==='btn'?'botão '+s.i:'analógico '+(s.i+1)+(s.sign<0?' ◀/▲':' ▶/▼')}
+function specLabel(s){if(!s)return 'automático';if(s.t==='key')return 'tecla '+keyLabel(s.code);return s.t==='btn'?'botão '+s.i:'analógico '+(s.i+1)+(s.sign<0?' ◀/▲':' ▶/▼')}
+function keyLabel(c){return ({ArrowUp:'⬆️',ArrowDown:'⬇️',ArrowLeft:'⬅️',ArrowRight:'➡️',Enter:'OK/Enter',Escape:'Voltar',BrowserBack:'Voltar',GoBack:'Voltar',Space:'Espaço',ColorF0Red:'🔴 vermelho',ColorF1Green:'🟢 verde',ColorF2Yellow:'🟡 amarelo',ColorF3Blue:'🔵 azul',MediaPlayPause:'⏯️ play/pause',MediaPlay:'▶️ play',MediaStop:'⏹️ stop'})[c]||c}
 function renderMap(){const p=+$('#mapPlayer').value;
   $('#mapList').innerHTML=ACTIONS.map(([k,label])=>
    '<div class="maprow"><span>'+label+'</span><span class="small">'+specLabel((mappings[p]||{})[k])+
@@ -931,11 +948,25 @@ function renderMap(){const p=+$('#mapPlayer').value;
     b.textContent='aperte/mova…';toast('Aperte um botão ou mova o analógico 🎮')});}
 $('#mapPlayer').onchange=renderMap;
 $('#mapReset').onclick=()=>{delete mappings[+$('#mapPlayer').value];store.set('mappings',mappings);renderMap();toast('Mapeamento automático de volta')};
+/* Preset Controle de TV: D-pad=direcional, OK=A, Voltar=B, cor/mídia=X/Y/START/SELECT.
+   Teclas guardadas por e.code e também por e.key (TVs variam: ColorF0Red, MediaPlayPause...). */
+const TV_PRESET={up:'ArrowUp',down:'ArrowDown',left:'ArrowLeft',right:'ArrowRight',
+ a:'Enter',b:'Escape',x:'ColorF0Red',y:'ColorF1Green',start:'MediaPlayPause',select:'ColorF2Yellow',
+ l:'ColorF3Blue',r:'MediaStop'};
+const TV_ALT={Enter:['NumpadEnter'],Escape:['BrowserBack','GoBack','XF86Back'],
+ MediaPlayPause:['MediaPlay'],ColorF0Red:['XF86Red'],ColorF1Green:['XF86Green'],
+ ColorF2Yellow:['XF86Yellow'],ColorF3Blue:['XF86Blue']};
+$('#mapPresetTV').onclick=()=>{const p=+$('#mapPlayer').value;mappings[p]=mappings[p]||{};
+ Object.entries(TV_PRESET).forEach(([a,code])=>mappings[p][a]={t:'key',code});
+ store.set('mappings',mappings);renderMap();toast('📺 Preset Controle de TV aplicado pro Jogador '+(p+1)+'!')};
+$('#mapResetAll').onclick=()=>{mappings={};store.set('mappings',mappings);renderMap();
+ toast('↩️ Teclas restauradas pro padrão')};
+if(((typeof perf!=='undefined'&&perf.isTV)||(typeof isTV!=='undefined'&&isTV))&&!mappings[0]){mappings[0]={};Object.entries(TV_PRESET).forEach(([a,code])=>mappings[0][a]={t:'key',code});store.set('mappings',mappings)}
 renderMap();
 function captureKey(e){if(!capturing)return false;
   // tecla também pode ser mapeada (guarda o código)
   mappings[capturing.player]=mappings[capturing.player]||{};
-  mappings[capturing.player][capturing.action]={t:'key',code:e.code};
+  mappings[capturing.player][capturing.action]={t:'key',code:(e.code&&e.code!=='Unidentified')?e.code:e.key};
   store.set('mappings',mappings);capturing=null;renderMap();toast('Mapeado! ✅');e.preventDefault();return true}
 const padPrev={};
 let padPresent=false,diagSig='',padTimer=null,padLoopOn=false;
@@ -1088,7 +1119,7 @@ showBar();
 const q=new URLSearchParams(location.search);
 if(q.get('mode')==='offline')$('#btnOffline').click();
 if(perf.isTV)focusEl(PRIV&&PRIV.romUrl?$('#btnOnline'):$('#romPick'));
-window.__bm5={setLocal,net,announce,applyAspect,applyFilter,localState,perf,setPerfMode,
+window.__bm5={get mappings(){return mappings},setLocal,net,announce,applyAspect,applyFilter,localState,perf,setPerfMode,
   probeOnce,evaluateFrames,weakRenderer,classifyPerf,detectTV,moveFocus,goBack,
   sendChat,receiveChat,toggleChat,refreshLobby,get booted(){return booted},
   get chatCount(){return chatCount}};
