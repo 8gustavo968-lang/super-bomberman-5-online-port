@@ -1396,7 +1396,7 @@ function mirrorProfile(){return mirror.mode==='quality'?
   {start:0,fps:30,bitrate:1800000,audioBuf:.12,jitter:.06}:
   /* velocidade: 256x224@24 com bitrate folgado = nitido e leve pra TV
      fraca decodificar; 384@600k maintain-framerate virava borrao. */
-  {start:3,fps:30,bitrate:700000,audioBuf:.03,jitter:.01}}
+  {start:1,fps:30,bitrate:1200000,audioBuf:.03,jitter:0}}
 (()=>{const p=mirrorProfile();mirror.ladder=p.start;mirror.fps=p.fps;
   mirror.bitrate=p.bitrate})();
 function mirrorPaintMode(){
@@ -1411,7 +1411,7 @@ function mirrorSetMode(m,fromPeer){
   mirror.capRate=(m==='quality'&&!mirrorLite())?22050:16000;
   mirrorPaintMode();mirrorApplySenderParams();
   try{if(mirror.pc&&mirror.role==='tv')mirror.pc.getReceivers().forEach(rcv=>{
-    if('jitterBufferTarget'in rcv)rcv.jitterBufferTarget=p.jitter*1000;
+    if('jitterBufferTarget'in rcv)rcv.jitterBufferTarget=0;
     if('playoutDelayHint'in rcv)rcv.playoutDelayHint=p.jitter})}catch(e){}
   if(!fromPeer)mirrorSend({t:'mirrorPref',mode:m});
   toast(m==='speed'?'⚡ Modo TV: priorizar velocidade':'🎨 Modo TV: priorizar qualidade');}
@@ -1726,11 +1726,9 @@ function mirrorShowFrame(blob,seq,ts){
   tmp.onerror=()=>done(false);
   tmp.src=url;}
 function mirrorFluidez(){
-  const rtt=mirror.role==='tv'?mirror.peerRtt:mirror.rttEma;
-  const fps=mirror.tvFps;
-  if(rtt&&rtt<160&&fps>=18)return['🟢','boa'];
-  if(rtt&&rtt<340&&fps>=10)return['🟡','média'];
-  if(!rtt&&fps>=18)return['🟢','boa'];
+  const fps=mirror.tvFps,buf=mirror.bufferMs;
+  if(fps>=25&&(buf==null||buf<120))return['🟢','boa'];
+  if(fps>=15&&(buf==null||buf<300))return['🟡','média'];
   return['🔴','fraca']}
 function mirrorHudUpdate(){
   if(!mirror.receiving||mirror.role!=='tv')return;
@@ -1744,7 +1742,9 @@ function mirrorHudUpdate(){
   const[dot,label]=mirrorFluidez();
   const path=mirror.path==='host'?'direto no Wi-Fi 🏠':
     mirror.path==='relay'?'via servidor':mirror.path?'via internet':'';
-  const ms=mirror.peerRtt?' • ~'+Math.round(mirror.peerRtt)+'ms':'';
+  const ms=(mirror.tvFps?' • '+mirror.tvFps+'fps':'')+
+    (mirror.bufferMs!=null?' • buffer ~'+mirror.bufferMs+'ms':'')+
+    (mirror.peerRtt?' • rede ~'+Math.round(mirror.peerRtt)+'ms':'');
   const h=$('#mirrorHud');
   if(h)h.textContent='📺 '+dot+' fluidez '+label+(path?' • '+path:'')+ms+
     ' • '+mirrorSoundLabel()+' — setas + OK (bomba) + Voltar (B) • segure Voltar pra sair';}
@@ -1806,7 +1806,10 @@ function mirrorStatsLoop(){
       let jitter=0,lost=0,recv=0,outFps=0,qlim='';
       st.forEach(r=>{if(r.type==='inbound-rtp'&&r.kind==='video'){
           jitter=(r.jitter||0)*1000;lost=r.packetsLost||0;recv=r.packetsReceived||0;
-          if(r.framesPerSecond)mirror.tvRtcFps=Math.round(r.framesPerSecond)}
+          if(r.framesPerSecond)mirror.tvRtcFps=Math.round(r.framesPerSecond);
+          if(r.jitterBufferDelay!=null&&r.framesDecoded){
+            const avg=r.jitterBufferDelay/Math.max(1,r.framesDecoded)*1000;
+            mirror.bufferMs=mirror.bufferMs?Math.round(mirror.bufferMs*.6+avg*.4):Math.round(avg)}}
         if(r.type==='outbound-rtp'&&r.kind==='video'){
           outFps=r.framesPerSecond||0;qlim=r.qualityLimitationReason||''}
         if(r.type==='remote-inbound-rtp'&&r.kind==='video'&&r.roundTripTime!=null)
@@ -1865,7 +1868,14 @@ async function mirrorPhoneOffer(){
   try{
     if(mirror.stream){mirror.stream.getTracks()
       .forEach(t=>{try{t.stop()}catch(e){}});mirror.stream=null}
-    const stream=canvas.captureStream(mirror.fps||30);
+    const stream=canvas.captureStream(0);
+    try{const vt=stream.getVideoTracks()[0];
+      if(vt&&vt.requestFrame){let lastCap=0;
+        const capLoop=t=>{if(mirror.stream!==stream)return;
+          if(t-lastCap>=1000/(mirror.fps||30)){lastCap=t;
+            try{vt.requestFrame()}catch(e){}}
+          requestAnimationFrame(capLoop)};
+        requestAnimationFrame(capLoop)}}catch(e){}
     try{if(window.__bm5AudioTap&&__bm5AudioTap.enable)__bm5AudioTap.enable();
       const tap=window.__bm5AudioTap&&__bm5AudioTap.best();
       if(tap&&tap.dest)tap.dest.stream.getAudioTracks()
@@ -1988,7 +1998,7 @@ function mirrorOnMsg(m){
             return}
           try{const rcv=pc.getReceivers().find(r=>r.track===e.track);
             if(rcv){if('jitterBufferTarget'in rcv)
-                rcv.jitterBufferTarget=mirrorProfile().jitter*1000;
+                rcv.jitterBufferTarget=0;
               if('playoutDelayHint'in rcv)rcv.playoutDelayHint=mirrorProfile().jitter}}
           catch(x){}
           const v=$('#mirrorVideo');
