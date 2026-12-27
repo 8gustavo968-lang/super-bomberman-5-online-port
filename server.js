@@ -289,14 +289,14 @@ const server = http.createServer((req, res) => {
   if (url.pathname === '/healthz' || url.pathname === '/api/ping') {
     res.writeHead(200, {'Content-Type':'application/json',
       'Access-Control-Allow-Origin':'*','Cache-Control':'no-store'});
-    res.end(JSON.stringify({ok:true, service:'bomberman5-salas', version:'2.6', rooms:rooms.size}));
+    res.end(JSON.stringify({ok:true, service:'bomberman5-salas', version:'2.8', rooms:rooms.size}));
     return;
   }
   // Lobby: lista das salas PÚBLICAS (privadas nunca aparecem aqui).
   if (url.pathname === '/api/rooms') {
     res.writeHead(200, {'Content-Type':'application/json',
       'Access-Control-Allow-Origin':'*','Cache-Control':'no-store'});
-    res.end(JSON.stringify({ok:true, version:'2.6', rooms:publicRooms()}));
+    res.end(JSON.stringify({ok:true, version:'2.8', rooms:publicRooms()}));
     return;
   }
   if (url.pathname === '/privado' || url.pathname.startsWith('/privado/')) {
@@ -378,20 +378,31 @@ function mirrorLeave(me,notify){
   if(!s.tv&&!s.phone)mirrors.delete(s.code);
   if(notify&&peer)wsSend(peer.ws,{t:'mirrorPeerLeft'});}
 const MAX_PAYLOAD = 4 * 1024 * 1024; // estado do jogo em base64 cabe folgado
-function wsSend(ws, obj){if (ws.destroyed) return;const data = Buffer.from(JSON.stringify(obj));
-  let head;if (data.length < 126) head = Buffer.from([0x81, data.length]);
-  else if (data.length < 65536) {head = Buffer.alloc(4);head[0] = 0x81;head[1] = 126;
+/* ⏱️ Anti-delay (v2.8): writableLength = bytes ainda não escoados pra
+   aquele aparelho. Acima do limiar, o dado já chegaria velho: descarta
+   em vez de enfileirar (máscara/quadro/som têm substituto mais novo a
+   caminho — heartbeat de 300ms e quadro seguinte). Limiares antigos
+   (256KB quadro / 128KB som) guardavam ~10 quadros e ~2s de som velho
+   na frente da TV fraca. */
+const BACKLOG_FRAME = 65536;  // ~1 quadro em trânsito, o resto descarta
+const BACKLOG_AUDIO = 32768;  // som velho não espera na fila
+const BACKLOG_INPUT = 65536;  // máscara completa: a próxima substitui
+const BACKLOG_STATE = 262144; // estado periódico (1,5s): pula o inteiro
+const PONG_STALE_MS = 1500;   // pong mais velho que isso = fila na frente
+function backedUp(member, maxBytes){
+  return member.ws.writableLength > maxBytes ||
+    Date.now() - (member.lastPongAt || 0) > PONG_STALE_MS;}
+function wsFrame(op, data){
+  let head;if (data.length < 126) head = Buffer.from([0x80|op, data.length]);
+  else if (data.length < 65536) {head = Buffer.alloc(4);head[0] = 0x80|op;head[1] = 126;
     head.writeUInt16BE(data.length, 2);}
-  else {head = Buffer.alloc(10);head[0] = 0x81;head[1] = 127;
+  else {head = Buffer.alloc(10);head[0] = 0x80|op;head[1] = 127;
     head.writeBigUInt64BE(BigInt(data.length), 2);}
-  try{ws.write(Buffer.concat([head, data]))}catch(e){}}
+  return Buffer.concat([head, data]);}
+function wsSend(ws, obj){if (ws.destroyed) return;
+  try{ws.write(wsFrame(1, Buffer.from(JSON.stringify(obj))))}catch(e){}}
 function wsSendBinary(ws, buf){if (ws.destroyed) return;
-  let head;if (buf.length < 126) head = Buffer.from([0x82, buf.length]);
-  else if (buf.length < 65536) {head = Buffer.alloc(4);head[0] = 0x82;head[1] = 126;
-    head.writeUInt16BE(buf.length, 2);}
-  else {head = Buffer.alloc(10);head[0] = 0x82;head[1] = 127;
-    head.writeBigUInt64BE(BigInt(buf.length), 2);}
-  try{ws.write(Buffer.concat([head, buf]))}catch(e){}}
+  try{ws.write(wsFrame(2, buf))}catch(e){}}
 /* 📤 ROM do celular pra TV (offline): TV mostra código, celular envia o
    arquivo em pedaços com confirmação; servidor só repassa, nada guardado. */
 const romTransfers = new Map(); // code -> {code,tv,phone,bytes}
@@ -405,7 +416,16 @@ function romLeave(me,notify){
   if(notify&&peer)wsSend(peer.ws,{t:'romPeerLeft'});}
 function roster(room){return room.members.map(m => ({id:m.id, name:m.name, player:m.player}))}
 function broadcast(room, obj, exceptId){
-  for (const m of room.members) if (m.id !== exceptId) wsSend(m.ws, obj);}
+  const frame = wsFrame(1, Buffer.from(JSON.stringify(obj)));
+  for (const m of room.members)
+    if (m.id !== exceptId && !m.ws.destroyed) try{m.ws.write(frame)}catch(e){}}
+/* Broadcast descartável: quem está atrasado além do limiar pula ESTA
+   mensagem (a próxima, mais nova, substitui). Só pra máscara completa. */
+function broadcastDroppable(room, obj, exceptId, maxBacklog){
+  const frame = wsFrame(1, Buffer.from(JSON.stringify(obj)));
+  for (const m of room.members)
+    if (m.id !== exceptId && !m.ws.destroyed && !backedUp(m, maxBacklog))
+      try{m.ws.write(frame)}catch(e){}}
 function recompute(room){let p = 0;
   for (const m of room.members) m.player = p < 5 ? p++ : -1;
   broadcast(room, {t:'roster', members:roster(room)});}
@@ -419,9 +439,11 @@ server.on('upgrade', (req, socket) => {
     'Connection: Upgrade\r\nSec-WebSocket-Accept: ' + accept + '\r\n\r\n');
   socket.setNoDelay(true);
   let buf = Buffer.alloc(0), frags = [], fragBytes = 0, fragOp = 1;
-  const me = {id:nextId++, name:'Jogador', ws:socket, player:-1, room:null};
-  // keepalive: ping a cada 30s mantém a conexão (e o Render acordado na partida)
-  const ping = setInterval(() => {try{socket.write(Buffer.from([0x89, 0]))}catch(e){}}, 30000);
+  const me = {id:nextId++, name:'Jogador', ws:socket, player:-1, room:null,
+    lastPongAt:Date.now() + 2000}; // carência inicial pro 1º pong
+  // keepalive + medidor de fila: ping a cada 1s mantém a conexão (e o
+  // Render acordado) e o pong atrasado denuncia fila velha (backedUp)
+  const ping = setInterval(() => {try{socket.write(Buffer.from([0x89, 0]))}catch(e){}}, 1000);
   socket.on('data', chunk => {buf = Buffer.concat([buf, chunk]);
     while (buf.length >= 2) {
       const fin = !!(buf[0] & 0x80), op = buf[0] & 0x0f, masked = buf[1] & 0x80;
@@ -432,13 +454,15 @@ server.on('upgrade', (req, socket) => {
       if (len > MAX_PAYLOAD) {socket.destroy();return;}
       const maskOff = off;if (masked) off += 4;
       if (buf.length < off + len) return;
-      let payload = Buffer.from(buf.slice(off, off + len));
-      if (masked) {const mask = buf.slice(maskOff, maskOff + 4);
-        for (let i = 0;i < payload.length;i++) payload[i] ^= mask[i % 4];}
-      buf = buf.slice(off + len);
+      const payload = buf.subarray(off, off + len);
+      if (masked) {const m32 = buf.readUInt32BE(maskOff);
+        let i = 0;for (;i + 4 <= payload.length;i += 4)
+          payload.writeUInt32BE((payload.readUInt32BE(i) ^ m32) >>> 0, i);
+        for (;i < payload.length;i++) payload[i] ^= buf[maskOff + (i % 4)];}
+      buf = buf.subarray(off + len);
       if (op === 8) {socket.end();return;}
       if (op === 9) {try{socket.write(Buffer.from([0x8a, 0]))}catch(e){}continue;}
-      if (op === 10) continue; // pong
+      if (op === 10) {me.lastPongAt = Date.now();continue;} // pong = fila escoou
       if (op === 0 || op === 1 || op === 2) { // texto (aceita fragmentado)
         if (op !== 0) fragOp = op;
         frags.push(payload);fragBytes += payload.length;
@@ -517,8 +541,8 @@ function handle(me, msg){
     if (me.player < 0 || msg.player !== me.player) return;
     if (Number.isInteger(msg.mask) && msg.mask >= 0 && msg.mask <= 0xfff) {
       // máscara completa dos 12 botões + sequência (formato novo, APK v2)
-      broadcast(me.room, {t:'input', player:msg.player, mask:msg.mask,
-        seq:Number.isInteger(msg.seq) ? msg.seq : undefined}, me.id);
+      broadcastDroppable(me.room, {t:'input', player:msg.player, mask:msg.mask,
+        seq:Number.isInteger(msg.seq) ? msg.seq : undefined}, me.id, BACKLOG_INPUT);
       return;}
     if (!Number.isInteger(msg.id) || msg.id < 0 || msg.id > 11) return;
     broadcast(me.room, {t:'input', player:msg.player, id:msg.id, down:!!msg.down}, me.id);
@@ -533,7 +557,15 @@ function handle(me, msg){
       out.i = msg.i; out.n = msg.n;}
     if (msg.to) {const dest = me.room.members.find(m => m.id === msg.to);
       if (dest) wsSend(dest.ws, out);}
-    else broadcast(me.room, out, me.id);
+    else {
+      const first = !Number.isInteger(msg.i) || msg.i === 0;
+      const frame = wsFrame(1, Buffer.from(JSON.stringify(out)));
+      for (const m of me.room.members) {
+        if (m.id === me.id || m.ws.destroyed) continue;
+        if (first) m.skipState = backedUp(m, BACKLOG_STATE);
+        if (!m.skipState) try{m.ws.write(frame)}catch(e){}
+      }
+    }
     return;}
   if (msg.t === 'wantState') { // repassa o pedido ao dono da sala
     const host = me.room.members[0];
@@ -544,6 +576,13 @@ function handle(me, msg){
     return;}
 }
 
+/* Som sem ack próprio: se o quadro parou de ser confirmado há >700ms,
+   a TV/link está congestionado e PCM novo só enfileiraria atrás do velho
+   (e travaria o quadro atrás dele no mesmo TCP). Descarta até o ack voltar.
+   Sem nenhum ack (vídeo via WebRTC), o gate fica desligado. */
+function audioStale(me){
+  const s = me.mirror;
+  return !!(s && s.lastAckAt && Date.now() - s.lastAckAt > 700);}
 function handleMirror(me, msg){
   if (msg.t === 'mirrorCreate') { // TV: gera (ou retoma) o código
     mirrorLeave(me,true);
@@ -555,7 +594,7 @@ function handleMirror(me, msg){
     if (s&&s.tv&&s.tv!==me) mirrorLeave(s.tv,false);
     if (!s){code=genCode();while(mirrors.has(code))code=genCode();
       s={code,tv:null,phone:null,lastFrameAt:0};mirrors.set(code,s);}
-    s.tv=me;me.mirror=s;me.mirrorRole='tv';me.mirrorV2=msg.v===2;
+    s.tv=me;me.mirror=s;me.mirrorRole='tv';me.mirrorV2=msg.v===2;s.lastAckAt=0;
     if(msg.mode==='speed'||msg.mode==='quality')s.mode=msg.mode;
     wsSend(me.ws,{t:'mirrorCode',code:s.code,v:2});
     if (s.phone){wsSend(me.ws,{t:'mirrorPeer'});
@@ -567,7 +606,7 @@ function handleMirror(me, msg){
     const s=mirrors.get(code);
     if (!s||!s.tv){wsSend(me.ws,{t:'mirrorBad'});return;}
     if (s.phone&&s.phone!==me) mirrorLeave(s.phone,true);
-    s.phone=me;me.mirror=s;me.mirrorRole='phone';me.mirrorV2=msg.v===2;
+    s.phone=me;me.mirror=s;me.mirrorRole='phone';me.mirrorV2=msg.v===2;s.lastAckAt=0;
     wsSend(me.ws,{t:'mirrorJoined',code:s.code,v:2,mode:s.mode});
     wsSend(s.tv.ws,{t:'mirrorPeer'});
     return;}
@@ -586,7 +625,7 @@ function handleMirror(me, msg){
     if (typeof msg.data!=='string'||msg.data.length>350000) return;
     const now=Date.now();
     if (now-me.mirror.lastFrameAt<25) return; // teto ~40fps no relay
-    if (peer.ws.writableLength>262144) return; // TV atrasada: descarta o velho
+    if (backedUp(peer,BACKLOG_FRAME)) return; // TV atrasada: descarta o velho
     me.mirror.lastFrameAt=now;
     wsSend(peer.ws,{t:'mirrorFrame',data:msg.data,
       w:Math.min(1920,msg.w|0),h:Math.min(1080,msg.h|0),
@@ -594,10 +633,11 @@ function handleMirror(me, msg){
   if (msg.t === 'mirrorAudio') { // som do jogo celular -> TV (PCM base64)
     if (me.mirrorRole!=='phone') return;
     if (typeof msg.data!=='string'||msg.data.length>40000) return;
-    if (peer.ws.writableLength>131072) return; // som velho não enfileira
+    if (backedUp(peer,BACKLOG_AUDIO)||audioStale(me)) return; // som velho não enfileira
     const rate=Math.min(48000,Math.max(8000,msg.rate|0||22050));
     wsSend(peer.ws,{t:'mirrorAudio',rate,data:msg.data});return;}
   if (msg.t === 'mirrorAck') {
+    me.mirror.lastAckAt = Date.now();
     wsSend(peer.ws,{t:'mirrorAck',seq:msg.seq|0,ts:msg.ts|0});return;}
   if (msg.t === 'mirrorPref') {
     if (msg.mode!=='speed'&&msg.mode!=='quality') return;
@@ -610,6 +650,7 @@ function handleMirror(me, msg){
   if (msg.t === 'mirrorInput') { // controle da TV -> celular
     if (me.mirrorRole!=='tv') return;
     if (!Number.isInteger(msg.mask)||msg.mask<0||msg.mask>0xfff) return;
+    if (backedUp(peer,BACKLOG_INPUT)) return; // heartbeat repõe a máscara
     wsSend(peer.ws,{t:'mirrorInput',mask:msg.mask});return;}
 }
 /* Mídia binária do espelho (tipo 1=quadro, 2=áudio) e da ROM (3=pedaço):
@@ -629,10 +670,10 @@ function handleBinary(me, buf){
     if (buf.length>350000) return;
     const now=Date.now();
     if (now-me.mirror.lastFrameAt<25) return;
-    if (peer.ws.writableLength>262144) return; // descarta quadro velho
+    if (backedUp(peer,BACKLOG_FRAME)) return; // descarta quadro velho
     me.mirror.lastFrameAt=now;
   } else if (type===2) {
-    if (buf.length>40000||peer.ws.writableLength>131072) return;
+    if (buf.length>40000||backedUp(peer,BACKLOG_AUDIO)||audioStale(me)) return;
   } else return;
   if (peer.mirrorV2) {wsSendBinary(peer.ws, buf);return;}
   // TV antiga: converte pra JSON/base64
@@ -673,6 +714,10 @@ function handleRom(me, msg){
     wsSend(peer.ws,{t:'romAck',got:msg.got|0});return;}
   if (msg.t === 'romDone' && me.romRole==='phone') {
     wsSend(peer.ws,{t:'romDone'});return;}
+  if (msg.t === 'romSaved' && me.romRole==='tv') {
+    wsSend(peer.ws,{t:'romSaved',size:msg.size|0});return;}
+  if (msg.t === 'romSaveError' && me.romRole==='tv') {
+    wsSend(peer.ws,{t:'romSaveError'});return;}
 }
 server.listen(PORT, () => {
   if (PRIVATE) {
