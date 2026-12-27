@@ -289,14 +289,14 @@ const server = http.createServer((req, res) => {
   if (url.pathname === '/healthz' || url.pathname === '/api/ping') {
     res.writeHead(200, {'Content-Type':'application/json',
       'Access-Control-Allow-Origin':'*','Cache-Control':'no-store'});
-    res.end(JSON.stringify({ok:true, service:'bomberman5-salas', version:'3.0', rooms:rooms.size}));
+    res.end(JSON.stringify({ok:true, service:'bomberman5-salas', version:'3.1', rooms:rooms.size}));
     return;
   }
   // Lobby: lista das salas PÚBLICAS (privadas nunca aparecem aqui).
   if (url.pathname === '/api/rooms') {
     res.writeHead(200, {'Content-Type':'application/json',
       'Access-Control-Allow-Origin':'*','Cache-Control':'no-store'});
-    res.end(JSON.stringify({ok:true, version:'3.0', rooms:publicRooms()}));
+    res.end(JSON.stringify({ok:true, version:'3.1', rooms:publicRooms()}));
     return;
   }
   if (url.pathname === '/privado' || url.pathname.startsWith('/privado/')) {

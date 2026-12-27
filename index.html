@@ -93,6 +93,33 @@ body.tv #chatMsgs{font-size:19px;max-height:300px}
 body.tv #chatQuick button{font-size:21px;padding:14px 20px}
 body.tv #chatInput{font-size:22px}
 body.light #chatPanel{background:#111}
+
+/* ===== v14: interface nova profissional 3D (arte + vidro + foco TV) ===== */
+body{background:#05050f}
+#menuScreen,#onlineScreen,#mirrorScreen,#romTScreen{
+  background:linear-gradient(180deg,rgba(5,5,20,.25),rgba(5,5,20,.88) 78%),
+  url('arte-menu.svg') center/cover no-repeat #05050f!important}
+.screen .card{background:linear-gradient(160deg,rgba(20,20,52,.68),rgba(10,10,30,.78))!important;max-height:94vh;overflow-y:auto;
+  border:1px solid rgba(255,210,63,.45);border-radius:28px;
+  box-shadow:0 30px 80px rgba(0,0,0,.75),inset 0 1px 0 rgba(255,255,255,.18);
+  backdrop-filter:blur(6px);padding:26px 30px;max-width:min(94vw,760px)}
+.screen h1{font-size:clamp(34px,6vw,58px);letter-spacing:1px;margin:.1em 0;
+  background:linear-gradient(180deg,#fff 15%,#ffd23f 48%,#ff7b00 75%,#e63946);
+  -webkit-background-clip:text;background-clip:text;color:transparent;
+  filter:drop-shadow(0 3px 0 rgba(120,20,20,.9)) drop-shadow(0 8px 18px rgba(0,0,0,.8));
+  transform:perspective(600px) rotateX(8deg)}
+button.big{background:linear-gradient(180deg,#2b2b63,#17173c)!important;
+  border:1px solid rgba(255,255,255,.22)!important;border-radius:18px!important;
+  box-shadow:0 8px 0 rgba(0,0,0,.55),0 16px 30px rgba(0,0,0,.45),inset 0 1px 0 rgba(255,255,255,.25)!important;
+  color:#fff!important;transition:transform .08s}
+button.big:active{transform:translateY(4px)}
+.navFocus{outline:4px solid #ffd23f!important;outline-offset:3px;
+  box-shadow:0 0 0 7px rgba(255,210,63,.35),0 0 34px rgba(255,140,0,.85)!important;
+  transform:scale(1.035);position:relative;z-index:3}
+#btnNative{background:linear-gradient(180deg,#e63946,#8f1020)!important;
+  border-color:#ffd23f!important;font-size:1.18em}
+body.ultra .screen .card{backdrop-filter:none}
+body.ultra button.big{box-shadow:none!important}
 </style></head><body>
 <div id="app">
  <div id="bar"><b>💣 Bomberman 5</b>
@@ -126,6 +153,7 @@ body.light #chatPanel{background:#111}
       📂 <span id="romLabel">Escolher minha ROM (.smc, .sfc ou .zip)</span>
       <input type="file" id="romFile" accept=".smc,.sfc,.zip" style="display:none"></label></div>
     <p class="small" id="romStatus">⚠️ Escolha a ROM primeiro pra poder jogar.</p>
+    <button class="big" id="btnNative" style="display:none">🚀 JOGAR NATIVO NA TV<br><span class="small">motor direto no aparelho — liso em TV fraca, tela deitada</span></button>
     <button class="big" id="btnOffline">🎮 MODO OFFLINE<br><span class="small">até 4 controles no mesmo aparelho</span></button>
     <button class="big" id="btnOnline">🌐 ONLINE<br><span class="small">batalha até 5 jogadores, sala pública ou privada com código</span></button>
     <button class="big" id="btnUltraHome">🚀 ULTRA-LEVE PRA TV FRACA<br><span class="small" id="ultraHomeSub">liga/desliga — pra TV de 1 GB rodar liso</span></button>
@@ -368,7 +396,7 @@ function applyPerf(){
   document.body.classList.toggle('ultra',perf.ultra);
   document.body.classList.toggle('tv',perf.isTV);
   try{applyFilter(store.get('filter','hd'),true)}catch(e){}
-  try{applyAspect(store.get('aspect','fit'))}catch(e){}
+  try{applyAspect(store.get('aspect','16:9'))}catch(e){}
   if(window.__dubReady)syncDubDefault();
   if(window.__touchReady)maybeTouch();
   paintPerf();}
@@ -453,8 +481,12 @@ function scheduleProbe(delay){clearTimeout(perf.probeTimer);
    continuam sendo o controle do Jogador 1. */
 function chatOpen(){const c=$('#chatPanel');return !!c&&c.style.display==='block'}
 function overlayOpen(){return $('#menuScreen').style.display!=='none'||
-  $('#onlineScreen').style.display!=='none'||$('#panel').style.display==='block'||chatOpen()}
+  $('#onlineScreen').style.display!=='none'||$('#panel').style.display==='block'||chatOpen()||
+  ($('#mirrorScreen')&&$('#mirrorScreen').style.display!=='none')||
+  ($('#romTScreen')&&$('#romTScreen').style.display!=='none')}
 function focusables(){const roots=[];
+  if($('#romTScreen')&&$('#romTScreen').style.display!=='none')roots.push($('#romTScreen'));
+  else if($('#mirrorScreen')&&$('#mirrorScreen').style.display!=='none')roots.push($('#mirrorScreen'));
   if(chatOpen())roots.push($('#chatPanel'));
   if($('#panel').style.display==='block')roots.push($('#panel'));
   if($('#onlineScreen').style.display!=='none')roots.push($('#onlineScreen'));
@@ -487,6 +519,11 @@ function moveFocus(dir){const els=focusables();if(!els.length)return false;
     if(score<bestScore){bestScore=score;best=el}});
   return best?focusEl(best):true} // sem vizinho na direção: fica onde está
 function goBack(){
+  if($('#romTScreen')&&$('#romTScreen').style.display!=='none'){
+    $('#romTScreen').style.display='none';focusEl($('#btnMirror'));return}
+  if($('#mirrorScreen')&&$('#mirrorScreen').style.display!=='none'&&
+     !(typeof mirror!=='undefined'&&mirror.active&&mirror.role==='tv'&&mirror.receiving)){
+    closeMirrorScreen();focusEl($('#btnMirror'));return}
   if(chatOpen()){toggleChat(false);focusEl($('#btnChat'));return}
   if($('#panel').style.display==='block'){$('#panel').style.display='none';focusEl($('#btnSettings'));showBar();return}
   if($('#onlineScreen').style.display!=='none'){$('#btnBackMenu').click();focusEl($('#btnOnline'));return}
@@ -1147,11 +1184,11 @@ function applyAspect(a){
   wrap.style.transform='none';wrap.style.width=w+'px';wrap.style.height=h+'px';}
 $$('#filters button').forEach(b=>b.onclick=()=>applyFilter(b.dataset.f));
 $$('#aspects button').forEach(b=>b.onclick=()=>applyAspect(b.dataset.a));
-addEventListener('resize',()=>applyAspect(store.get('aspect','fit')));
+addEventListener('resize',()=>applyAspect(store.get('aspect','16:9')));
 const styledTimer=setInterval(()=>{if(booted){const c=$('#game canvas');
   if(c&&!c.dataset.styled){c.dataset.styled=1;applyFilter(store.get('filter','hd'),true);
-    applyAspect(store.get('aspect','fit'));clearInterval(styledTimer)}}},600);
-applyAspect(store.get('aspect','fit'));
+    applyAspect(store.get('aspect','16:9'));clearInterval(styledTimer)}}},600);
+applyAspect(store.get('aspect','16:9'));
 /* ---------- controles: teclado (P1/P2 locais) ---------- */
 const KEYMAPS=[
  {ArrowUp:4,ArrowDown:5,ArrowLeft:6,ArrowRight:7,KeyS:8,KeyX:0,KeyA:9,KeyZ:1,Enter:3,ShiftRight:2,KeyQ:10,KeyW:11},
@@ -1484,6 +1521,7 @@ function mirrorShow(part){['mirrorHome','mirrorTV','mirrorPhone'].forEach(id=>{
     document.getElementById(id).style.display=id===part?'':'none'});
   $('#btnMirrorStop').style.display=mirror.active?'':'none';}
 function openMirror(part){mirrorScreen.style.display='grid';
+  setTimeout(()=>navFocusFirst(mirrorScreen),60);
   mirrorShow(part||(mirror.active?(mirror.role==='tv'?'mirrorTV':'mirrorPhone'):'mirrorHome'));
   const f=mirrorScreen.querySelector('#mirrorHome .big,#mirrorJoinCode,#btnMirrorStop,#btnMirrorClose');
   if(f&&f.offsetParent!==null)try{f.focus()}catch(e){}}
@@ -2125,11 +2163,26 @@ $('#btnMirrorSound').onclick=()=>{mirror.soundTryAt=Date.now();
       mirror.audioErr=mirror.audioErr||'som bloqueado pela TV';
       mirrorUpdateSoundBtn()}},600)};
 $('#btnMirrorPhone').onclick=()=>{mirrorShow('mirrorPhone');
+  setTimeout(()=>navFocusFirst(mirrorScreen),60);
   try{$('#mirrorJoinCode').focus()}catch(e){}};
 $('#btnMirrorJoin').onclick=()=>{
   const code=($('#mirrorJoinCode').value||'').toUpperCase().trim();
   if(code.length!==6){mirrorStatus('Digita o código de 6 letras/números que aparece na TV 📺');return}
-  mirror.code=code;mirrorStart('phone')};
+  mirror.code=code;
+  /* v14 espelho: celular sem jogo aberto nao espelhava nada.
+     Ele mandou enviar = abre o jogo antes, depois espelha. */
+  if(typeof booted!=='undefined'&&!booted){
+    if(typeof requireRom==='function'&&!requireRom())return;
+    mode='offline';
+    const ms=$('#menuScreen');if(ms)ms.style.display='none';
+    startGame();if(typeof watchBoot==='function')watchBoot();
+    if(typeof maybeTouch==='function')maybeTouch();
+    toast('🎮 Abrindo o jogo pra espelhar na TV…');
+    let tries=0;const iv=setInterval(()=>{
+      if(document.querySelector('#game canvas')||++tries>40){
+        clearInterval(iv);mirrorStart('phone')}},400);
+    return}
+  mirrorStart('phone')};
 $('#mirrorJoinCode').addEventListener('keydown',e=>{
   if(e.key==='Enter'){e.preventDefault();$('#btnMirrorJoin').click()}});
 $('#btnMirrorStop').onclick=()=>{mirrorStop(false);closeMirrorScreen();
