@@ -73,6 +73,7 @@ body.light button:focus,body.light summary:focus,body.light [tabindex]:focus{out
 body.ultra,body.ultra #stage,body.ultra .screen{background:#000}
 body.ultra *{transition:none!important;animation:none!important;box-shadow:none!important}
 body.ultra #game canvas{filter:none!important;image-rendering:pixelated!important}
+body.ultra #gameWrap{will-change:transform;contain:strict}
 body.ultra #crt{display:none!important}body.ultra #bar{background:#000}
 body.ultra #panel{background:#111}
 
@@ -254,6 +255,53 @@ body.light #chatPanel{background:#111}
 const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
 const store={get(k,d){try{const v=localStorage.getItem('bm5_'+k);return v?JSON.parse(v):d}catch(e){return d}},set(k,v){try{localStorage.setItem('bm5_'+k,JSON.stringify(v))}catch(e){}}};
 let toastT;function toast(m){const t=$('#toast');t.textContent=m;t.style.display='block';clearTimeout(toastT);toastT=setTimeout(()=>t.style.display='none',2800)}
+
+/* ===== v13: monitor contínuo de pacing (não só probe de abertura) =====
+   Mede fps/p95 de verdade a cada segundo enquanto joga; se cair e o modo
+   estiver no Automático, desce pro ultra-leve sozinho. ?fps=1 mostra o
+   contador na tela (prova visual). Custo: 1 rAF leve, sem DOM por frame. */
+window.__bm5Stats={fps:0,p95:0,frames:0,longFrames:0,windows:[]};
+(function(){
+  let last=performance.now(),deltas=[],winStart=last,badWins=0;
+  const showFps=new URLSearchParams(location.search).get('fps')==='1';
+  let hud=null;
+  if(showFps){hud=document.createElement('div');
+    hud.id='bm5FpsHud';
+    hud.style.cssText='position:fixed;top:8px;right:8px;z-index:99;background:rgba(0,0,0,.78);color:#7CFC00;font:700 22px monospace;padding:6px 12px;border-radius:8px;pointer-events:none';
+    hud.textContent='FPS --';document.body.appendChild(hud)}
+  function fr(t){
+    const d=t-last;last=t;
+    if(d>0&&d<500){deltas.push(d);if(d>34)__bm5Stats.longFrames++}
+    if(t-winStart>=1000&&deltas.length>5){
+      const s=[...deltas].sort((a,b)=>a-b);
+      const avg=deltas.reduce((a,b)=>a+b,0)/deltas.length;
+      __bm5Stats.fps=Math.round(1000/Math.max(1,avg));
+      __bm5Stats.p95=Math.round(s[Math.floor(s.length*.95)]||0);
+      __bm5Stats.frames+=deltas.length;
+      __bm5Stats.windows.push({fps:__bm5Stats.fps,p95:__bm5Stats.p95});
+      if(__bm5Stats.windows.length>30)__bm5Stats.windows.shift();
+      if(hud)hud.textContent='FPS '+__bm5Stats.fps+' • p95 '+__bm5Stats.p95+'ms';
+      const playing=typeof booted!=='undefined'&&booted&&
+        !document.hidden;
+      if(playing&&(__bm5Stats.fps<50||__bm5Stats.p95>28)){
+        if(++badWins>=3){
+          try{
+            if(typeof liteMode!=='undefined'&&liteMode==='auto'&&
+               typeof ultraOn!=='undefined'&&!ultraOn&&
+               typeof applyLite==='function'){
+              applyLite(true,'fps caiu jogando ('+__bm5Stats.fps+
+                ' fps, p95 '+__bm5Stats.p95+'ms)',false,true);
+              if(typeof toast==='function')toast('🚀 Fps caiu — ULTRA-LEVE ligado pra ficar liso');
+            }}catch(e){}
+          badWins=0;
+        }
+      }else badWins=0;
+      deltas=[];winStart=t;
+    }
+    requestAnimationFrame(fr);
+  }
+  requestAnimationFrame(fr);
+})();
 /* IDs SNES no EmulatorJS: B0 Y1 Select2 Start3 Cima4 Baixo5 Esq6 Dir7 A8 X9 L10 R11 */
 const ACTIONS=[['up','⬆️ Cima',4],['down','⬇️ Baixo',5],['left','⬅️ Esquerda',6],['right','➡️ Direita',7],
  ['a','🅰️ A (bomba)',8],['b','🅱️ B',0],['x','❌ X',9],['y','🟡 Y',1],['start','▶️ START',3],['select','SELECT',2],['l','L',10],['r','R',11]];
@@ -662,8 +710,16 @@ if(!PRIV){ // público: carrega a ROM guardada, se houver
       romSavedShow(saved.name);
       $('#romStatus').innerHTML+='<br>🎮 MODO OFFLINE abre direto, sem enviar de novo.';
       if(perf.isTV)focusEl($('#btnOffline'));
-    }else if(!romUrl)
+    }else if(!romUrl){
       $('#romStatus').textContent='⚠️ Escolha a ROM primeiro — ela fica guardada aqui pra próxima vez.';
+      /* segunda tentativa: IndexedDB de TV fraca as vezes demora/falha na 1a */
+      setTimeout(()=>{if(romUrl)return;idbRom('get').then(s2=>{
+        if(s2&&s2.blob&&!romUrl){
+          privRomReady(s2.blob,s2.name,' (guardada neste aparelho 💾)');
+          romSavedShow(s2.name);
+          $('#romStatus').innerHTML+='<br>🎮 MODO OFFLINE abre direto, sem enviar de novo.';
+          if(perf.isTV)focusEl($('#btnOffline'));}})},1800);
+    }
   });
 }
 /* cache offline da página+emulador (depois da 1ª abertura com internet) */
@@ -1663,8 +1719,12 @@ function mirrorShowFrame(blob,seq,ts){
         mirrorSend({t:'mirrorAck',seq:p.seq,ts:0});
         mirrorSend({t:'mirrorAck',seq:mirror.lastSeq,ts:0})}
       else mirrorShowFrame(p.blob,p.seq,p.ts)}};
-  img.onload=()=>done(true);img.onerror=()=>done(false);
-  img.src=url;}
+  /* v13: decodifica fora da tela e so troca ja pronto */
+  const tmp=new Image();
+  tmp.onload=()=>{(tmp.decode?tmp.decode():Promise.resolve())
+    .catch(()=>{}).then(()=>{img.src=url;done(true)})};
+  tmp.onerror=()=>done(false);
+  tmp.src=url;}
 function mirrorFluidez(){
   const rtt=mirror.role==='tv'?mirror.peerRtt:mirror.rttEma;
   const fps=mirror.tvFps;
@@ -1878,10 +1938,20 @@ function mirrorStartFrames(){
         }catch(e){mirror.encBusy=false}
       }
     }
-    mirror.frameTimer=setTimeout(step,Math.round(1000/mirror.fps));};
+    /* v13: captura no vsync (rAF+deadline) — setTimeout derivava e
+       capturava no meio do quadro = judder no espelho */
+    const interval=1000/(mirror.fps||30);
+    if(!mirror._nextCap||mirror._nextCap<performance.now()-interval)
+      mirror._nextCap=performance.now()+interval;
+    else mirror._nextCap+=interval;
+    const tick=()=>{if(!mirror.active||mirror.role!=='phone')return;
+      if(performance.now()>=mirror._nextCap-3)step();
+      else mirror.frameTimer=requestAnimationFrame(tick)};
+    mirror.frameTimer=requestAnimationFrame(tick);};
   step();}
 function mirrorStopFrames(){if(mirror.frameTimer){
-  clearTimeout(mirror.frameTimer);mirror.frameTimer=null}}
+  cancelAnimationFrame(mirror.frameTimer);clearTimeout(mirror.frameTimer);
+  mirror.frameTimer=null;mirror._nextCap=0}}
 function mirrorApplyMask(mask){
   const player=(typeof net!=='undefined'&&net&&net.myPlayer>=0)?net.myPlayer:0;
   for(let id=0;id<=11;id++){
@@ -2193,7 +2263,7 @@ async function romTReceived(blob,name){
   romTStatus('✅ ROM guardada na TV: '+name+' ('+(blob.size/1048576).toFixed(1)+' MB) — pode desligar a internet depois. Abrindo o jogo…');
   toast('💾 ROM salva na TV de verdade!');
   const off=$('#btnOffline');
-  setTimeout(()=>{romTScreen.style.display='none';if(off)off.click()},2500);}
+  setTimeout(()=>{romTScreen.style.display='none';if(off)off.click()},800);}
 function romTConnect(onOpen){
   const base=mirrorServerBase();
   fetch(base+'/healthz',{cache:'no-store'}).catch(()=>{}).finally(()=>{
@@ -2249,21 +2319,30 @@ async function romTSendFile(){
   romT.size=buf.byteLength;romT.state='sending';
   romTSend({t:'romMeta',name:got.name,size:buf.byteLength});
   const CH=65536;let off=0;
+  try{
   while(off<buf.byteLength){
     const part=new Uint8Array(buf,off,Math.min(CH,buf.byteLength-off));
     const frame=new ArrayBuffer(16+part.length),dv=new DataView(frame);
     dv.setUint8(0,3);dv.setUint32(1,off);
     new Uint8Array(frame,16).set(part);
+    if(!romT.ws||romT.ws.readyState!==1)throw new Error('conexao caiu');
     romT.ws.send(frame);
     off+=part.length;
     romTStatus('Enviando a ROM pra TV… '+
       Math.round(off*100/buf.byteLength)+'% 📤');
+    /* janela de 4 pedacos: nao espera ack de cada um (RTT do servidor
+       deixava o envio lento e parecia travado) */
+    if(off<buf.byteLength&&(off/CH)%4!==0)continue;
     await new Promise((resolve,reject)=>{
       romT.ackWait={need:off,resolve};
       setTimeout(()=>{if(romT.ackWait&&romT.ackWait.need===off){
-        romT.ackWait=null;reject(new Error('timeout'))}},15000);
-    }).catch(()=>{throw new Error('ack')});
+        romT.ackWait=null;reject(new Error('TV nao confirmou'))}},20000);
+    });
   }
+  }catch(e){romT.state='idle';romT.ackWait=null;
+    romTStatus('❌ O envio parou ('+e.message+'). Confere se a TV continua '+
+      'na tela do código e toca em Enviar de novo.');
+    return}
   romTSend({t:'romDone'});romT.state='sent';
   romTStatus('📤 ROM enviada! Aguardando a TV confirmar que guardou…');
   setTimeout(()=>{if(romT.state==='sent')
@@ -2271,7 +2350,15 @@ async function romTSendFile(){
 $('#btnRomTTV').onclick=()=>{romT.role='tv';romT.state='waiting';
   romTShow('romTTV');romTStatus('Conectando no servidor… ⏳');
   romTConnect(()=>romTSend({t:'romCreate'}))};
-$('#btnRomTPhone').onclick=()=>{romTShow('romTPhone');
+async function romTCheckPhoneRom(){
+  const got=await romTGetBlob();
+  if(got)romTStatus('✅ ROM pronta neste aparelho: '+got.name+
+    ' ('+(got.blob.size/1048576).toFixed(1)+' MB). Digita o código da TV:');
+  else romTStatus('⚠️ Este aparelho ainda não tem ROM guardada. '+
+    'Escolhe a ROM no menu primeiro (ela fica guardada), depois volta aqui.');
+  return got}
+$('#btnRomTPhone').onclick=()=>{romT.role='phone';romTShow('romTPhone');
+  romTCheckPhoneRom();
   try{$('#romTJoinCode').focus()}catch(e){}};
 $('#btnRomTJoin').onclick=()=>{
   const code=($('#romTJoinCode').value||'').toUpperCase().trim();
