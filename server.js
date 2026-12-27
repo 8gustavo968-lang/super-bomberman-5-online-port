@@ -289,14 +289,14 @@ const server = http.createServer((req, res) => {
   if (url.pathname === '/healthz' || url.pathname === '/api/ping') {
     res.writeHead(200, {'Content-Type':'application/json',
       'Access-Control-Allow-Origin':'*','Cache-Control':'no-store'});
-    res.end(JSON.stringify({ok:true, service:'bomberman5-salas', version:'2.8', rooms:rooms.size}));
+    res.end(JSON.stringify({ok:true, service:'bomberman5-salas', version:'2.9', rooms:rooms.size}));
     return;
   }
   // Lobby: lista das salas PÚBLICAS (privadas nunca aparecem aqui).
   if (url.pathname === '/api/rooms') {
     res.writeHead(200, {'Content-Type':'application/json',
       'Access-Control-Allow-Origin':'*','Cache-Control':'no-store'});
-    res.end(JSON.stringify({ok:true, version:'2.8', rooms:publicRooms()}));
+    res.end(JSON.stringify({ok:true, version:'2.9', rooms:publicRooms()}));
     return;
   }
   if (url.pathname === '/privado' || url.pathname.startsWith('/privado/')) {
@@ -384,11 +384,11 @@ const MAX_PAYLOAD = 4 * 1024 * 1024; // estado do jogo em base64 cabe folgado
    caminho — heartbeat de 300ms e quadro seguinte). Limiares antigos
    (256KB quadro / 128KB som) guardavam ~10 quadros e ~2s de som velho
    na frente da TV fraca. */
-const BACKLOG_FRAME = 65536;  // ~1 quadro em trânsito, o resto descarta
-const BACKLOG_AUDIO = 32768;  // som velho não espera na fila
-const BACKLOG_INPUT = 65536;  // máscara completa: a próxima substitui
-const BACKLOG_STATE = 262144; // estado periódico (1,5s): pula o inteiro
-const PONG_STALE_MS = 1500;   // pong mais velho que isso = fila na frente
+const BACKLOG_FRAME = 16384;  // v12: ~1 quadro pequeno, resto descarta  // ~1 quadro em trânsito, o resto descarta
+const BACKLOG_AUDIO = 8192;   // v12: ~256ms de PCM no máximo  // som velho não espera na fila
+const BACKLOG_INPUT = 8192;   // v12: máscara nova substitui  // máscara completa: a próxima substitui
+const BACKLOG_STATE = 65536;  // v12: estado atrasado pula inteiro // estado periódico (1,5s): pula o inteiro
+const PONG_STALE_MS = 800;    // v12: fila denunciada mais cedo   // pong mais velho que isso = fila na frente
 function backedUp(member, maxBytes){
   return member.ws.writableLength > maxBytes ||
     Date.now() - (member.lastPongAt || 0) > PONG_STALE_MS;}
@@ -443,7 +443,7 @@ server.on('upgrade', (req, socket) => {
     lastPongAt:Date.now() + 2000}; // carência inicial pro 1º pong
   // keepalive + medidor de fila: ping a cada 1s mantém a conexão (e o
   // Render acordado) e o pong atrasado denuncia fila velha (backedUp)
-  const ping = setInterval(() => {try{socket.write(Buffer.from([0x89, 0]))}catch(e){}}, 1000);
+  const ping = setInterval(() => {try{socket.write(Buffer.from([0x89, 0]))}catch(e){}}, 500);
   socket.on('data', chunk => {buf = Buffer.concat([buf, chunk]);
     while (buf.length >= 2) {
       const fin = !!(buf[0] & 0x80), op = buf[0] & 0x0f, masked = buf[1] & 0x80;
@@ -582,7 +582,7 @@ function handle(me, msg){
    Sem nenhum ack (vídeo via WebRTC), o gate fica desligado. */
 function audioStale(me){
   const s = me.mirror;
-  return !!(s && s.lastAckAt && Date.now() - s.lastAckAt > 700);}
+  return !!(s && s.lastAckAt && Date.now() - s.lastAckAt > 350);}
 function handleMirror(me, msg){
   if (msg.t === 'mirrorCreate') { // TV: gera (ou retoma) o código
     mirrorLeave(me,true);
@@ -624,7 +624,7 @@ function handleMirror(me, msg){
     if (me.mirrorRole!=='phone') return;
     if (typeof msg.data!=='string'||msg.data.length>350000) return;
     const now=Date.now();
-    if (now-me.mirror.lastFrameAt<25) return; // teto ~40fps no relay
+    if (now-me.mirror.lastFrameAt<16) return; // teto ~60fps no relay
     if (backedUp(peer,BACKLOG_FRAME)) return; // TV atrasada: descarta o velho
     me.mirror.lastFrameAt=now;
     wsSend(peer.ws,{t:'mirrorFrame',data:msg.data,
@@ -669,7 +669,7 @@ function handleBinary(me, buf){
   if (type===1) {
     if (buf.length>350000) return;
     const now=Date.now();
-    if (now-me.mirror.lastFrameAt<25) return;
+    if (now-me.mirror.lastFrameAt<16) return;
     if (backedUp(peer,BACKLOG_FRAME)) return; // descarta quadro velho
     me.mirror.lastFrameAt=now;
   } else if (type===2) {

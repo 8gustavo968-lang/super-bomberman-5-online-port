@@ -506,7 +506,7 @@ function sendLocalMask(){
   if(mode!=='online'||net.myPlayer<0)return;
   if(!(net.ws&&net.ws.readyState===1)&&!net.peer)return;
   sendNet({t:'input',player:net.myPlayer,mask:net.localMask,seq:++net.seq});}
-setInterval(()=>sendLocalMask(),300);
+setInterval(()=>sendLocalMask(),1000); // v12: mudança vai na hora; heartbeat só mantém vivo
 function applyNetMask(player,mask){
   net.netMasks[player]=mask;
   for(let id=0;id<=11;id++)applyInput(player,id,!!(mask&(1<<id)));}
@@ -518,10 +518,13 @@ function reapplyHeldInputs(){
   for(let pl=0;pl<5;pl++){
     const mask=pl===net.myPlayer?net.localMask:net.netMasks[pl];
     for(let id=0;id<=11;id++)applyInput(pl,id,!!(mask&(1<<id)));}}
-setInterval(()=>{
-  if(mode==='online'&&net.isHost&&booted&&net.members.length>1)
-    sendState(null,true);
-},1500);
+let lastStateSent=0;
+setInterval(()=>{ // v12: estado completo é rollback no convidado; espaça no fraco
+  if(mode==='online'&&net.isHost&&booted&&net.members.length>1){
+    const now=Date.now();
+    if(now-lastStateSent>=(perf.ultra?5000:perf.light?3000:2500)){lastStateSent=now;sendState(null,true)}
+  }
+},500);
 /* ---------- emulador ---------- */
 window.EJS_player='#game';window.EJS_core='snes';
 window.EJS_gameName='Super Bomberman 5';window.EJS_pathtodata='https://cdn.emulatorjs.org/stable/data/';
@@ -529,7 +532,7 @@ window.EJS_startOnLoaded=true;window.EJS_threads=false;window.EJS_multitap=true;
 window.EJS_backgroundColor='#000000';window.EJS_volume=0.8;
 window.EJS_forceLegacyCores=!!(perf.ultra||perf.light);
 window.EJS_defaultOptions={'shader':'disabled','video_smooth':'false',
- 'rewind_enable':'false','run_ahead_enabled':'false','audio_latency':'64',
+ 'rewind_enable':'false','run_ahead_enabled':'false','audio_latency':(typeof perf!=='undefined'&&(perf.ultra||perf.light))||(typeof ultraOn!=='undefined'&&(ultraOn||liteOn))?'32':'48',
  'video_threaded':'false','snes9x_overscan':'enabled'};
 const kb=(up,down,left,right,a,b,x,y,start,select)=>({[up]:4,[down]:5,[left]:6,[right]:7,[a]:8,[b]:0,[x]:9,[y]:1,[start]:3,[select]:2});
 window.EJS_defaultControls={
@@ -900,7 +903,7 @@ function netMsg(m){
   else if(m.t==='left')toast('👋 '+m.name+' saiu da sala');
   else if(m.t==='input'){
     if(typeof m.mask==='number'&&m.player>=0&&m.player<5&&m.player!==net.myPlayer){
-      if(m.seq!==undefined&&net.lastSeq[m.player]!==undefined&&m.seq<net.lastSeq[m.player])return;
+      if(m.seq!==undefined&&net.lastSeq[m.player]!==undefined&&m.seq<=net.lastSeq[m.player])return;
       net.lastSeq[m.player]=m.seq;applyNetMask(m.player,m.mask);
     }else if(m.id!==undefined&&m.player!==net.myPlayer)applyInput(m.player,m.id,m.down);}
   else if(m.t==='state'){
@@ -1260,7 +1263,7 @@ $$('.tbtn').forEach(b=>{const id=+b.dataset.id;
   const press=()=>{clearTimeout(releaseTimer);downAt=Date.now();b.classList.add('down');
     setLocal(mode==='online'?net.myPlayer:0,id,true)};
   const release=()=>{b.classList.remove('down');
-    const wait=Math.max(0,120-(Date.now()-downAt)); // aperto mínimo de 120ms: tap rápido não se perde
+    const wait=Math.max(0,50-(Date.now()-downAt)); // v12: aperto mínimo 50ms (tap não se perde, soltar sem delay)
     clearTimeout(releaseTimer);
     releaseTimer=setTimeout(()=>setLocal(mode==='online'?net.myPlayer:0,id,false),wait)};
   b.addEventListener('pointerdown',e=>{e.preventDefault();e.stopPropagation();
@@ -1337,7 +1340,7 @@ function mirrorProfile(){return mirror.mode==='quality'?
   {start:0,fps:30,bitrate:1800000,audioBuf:.12,jitter:.06}:
   /* velocidade: 256x224@24 com bitrate folgado = nitido e leve pra TV
      fraca decodificar; 384@600k maintain-framerate virava borrao. */
-  {start:3,fps:24,bitrate:900000,audioBuf:.045,jitter:.03}}
+  {start:3,fps:30,bitrate:700000,audioBuf:.03,jitter:.01}}
 (()=>{const p=mirrorProfile();mirror.ladder=p.start;mirror.fps=p.fps;
   mirror.bitrate=p.bitrate})();
 function mirrorPaintMode(){
@@ -1504,9 +1507,9 @@ function mirrorStartAudioCapture(){
          vez mais e tocava com buracos. Agora sai TUDO, e atraso velho
          e descartado em vez de enfileirar. */
       if(mirror.capBuf.length>2048){const drop=mirror.capBuf.length-1024;
-        mirror.capBuf.splice(0,drop);mirror.audioDropped+=Math.ceil(drop/512)}
-      while(mirror.capBuf.length>=512){
-        const chunk=mirror.capBuf.splice(0,512);
+        mirror.capBuf.splice(0,drop);mirror.audioDropped+=Math.ceil(drop/256)}
+      while(mirror.capBuf.length>=256){
+        const chunk=mirror.capBuf.splice(0,256);
         if(mirror.ws&&mirror.ws.readyState===1&&mirror.ws.bufferedAmount<16384){
           const bytes=new Uint8Array(new Int16Array(chunk).buffer);
           mirrorSendMedia(2,bytes,{rate:mirror.capRate});
@@ -1655,7 +1658,7 @@ function mirrorShowFrame(blob,seq,ts){
       mirrorSend({t:'mirrorAck',seq,ts:0})}
     mirror.decodeBusy=false;
     const p=mirror.pendingFrame;mirror.pendingFrame=null;
-    if(p){if(Date.now()-p.at>280){mirror.droppedStale++;
+    if(p){if(Date.now()-p.at>120){mirror.droppedStale++;
         if(p.seq)mirror.lastSeq=p.seq;
         mirrorSend({t:'mirrorAck',seq:p.seq,ts:0});
         mirrorSend({t:'mirrorAck',seq:mirror.lastSeq,ts:0})}
@@ -1724,7 +1727,7 @@ function mirrorApplySenderParams(force){
       p.encodings[0].scaleResolutionDownBy=canvas?
         Math.max(1,canvas.width/target):1;
       /* nitidez primeiro: sob aperto cai fps, nao vira borrao */
-      p.degradationPreference='maintain-resolution';
+      p.degradationPreference=mirror.mode==='quality'?'maintain-resolution':'maintain-framerate';
       sd.setParameters(p).catch(()=>{mirror.appliedSig=''});});}catch(e){}}
 function mirrorStatsLoop(){
   clearInterval(mirror.statsTimer);
@@ -1802,7 +1805,7 @@ async function mirrorPhoneOffer(){
   try{
     if(mirror.stream){mirror.stream.getTracks()
       .forEach(t=>{try{t.stop()}catch(e){}});mirror.stream=null}
-    const stream=canvas.captureStream(mirror.fps||24);
+    const stream=canvas.captureStream(mirror.fps||30);
     try{if(window.__bm5AudioTap&&__bm5AudioTap.enable)__bm5AudioTap.enable();
       const tap=window.__bm5AudioTap&&__bm5AudioTap.best();
       if(tap&&tap.dest)tap.dest.stream.getAudioTracks()
@@ -1811,7 +1814,7 @@ async function mirrorPhoneOffer(){
     mirror.stream=stream;
     const pc=mirrorNewPC();
     stream.getTracks().forEach(t=>{try{t.contentHint=
-      t.kind==='video'?'detail':'music'}catch(e){}pc.addTrack(t,stream)});
+      t.kind==='video'?(mirror.mode==='quality'?'detail':'motion'):'music'}catch(e){}pc.addTrack(t,stream)});
     try{const tr=pc.getTransceivers().find(t=>t.sender.track&&
         t.sender.track.kind==='video');
       if(tr&&tr.setCodecPreferences&&window.RTCRtpReceiver){
@@ -1834,10 +1837,9 @@ function mirrorStartFrames(){
     mirror.frameTimer=null;
     if(!mirror.active||mirror.role!=='phone')return;
     const canvas=document.querySelector('#game canvas');
-    const maxInFlight=(mirror.mode==='quality'||
-      (mirror.rttEma>140&&mirror.frameBytes>0&&mirror.frameBytes<16000))?2:1;
+    const maxInFlight=mirror.mode==='quality'?2:1; // v12: velocidade = 1 quadro em voo, zero fila
     const now=Date.now();
-    const ackTimeout=Math.max(400,mirror.rttEma*3);
+    const ackTimeout=Math.max(180,mirror.rttEma*2.5); // v12: ack perdido não congela
     for(const k in mirror.inFlight)
       if(now-mirror.inFlight[k]>ackTimeout){delete mirror.inFlight[k];
         mirror.droppedQueue++;
@@ -1845,9 +1847,9 @@ function mirrorStartFrames(){
           mirror.ladder++;mirror.ladderAt=now}}
     if(canvas&&mirror.ws&&mirror.ws.readyState===1){
       if(mirror.encBusy||Object.keys(mirror.inFlight).length>=maxInFlight||
-         mirror.ws.bufferedAmount>16384){
+         mirror.ws.bufferedAmount>8192){
         if(mirror.encBusy)mirror.dropEnc++;
-        else if(mirror.ws.bufferedAmount>16384)mirror.dropBuf++;
+        else if(mirror.ws.bufferedAmount>8192)mirror.dropBuf++;
         else mirror.dropFlight++;
         mirror.droppedQueue++; // quadro velho não entra na fila: sempre o novo
       }else{
@@ -1861,14 +1863,14 @@ function mirrorStartFrames(){
           off.toBlob(b=>{mirror.encBusy=false;if(!b)return;
             const encMs=Date.now()-ts;
             mirror.encMsEma=mirror.encMsEma?mirror.encMsEma*.7+encMs*.3:encMs;
-            if(encMs>180){mirror.droppedQueue++;mirror.dropEnc++; // já nasceu velho
-              if(encMs>260&&mirror.ladder<MIRROR_LADDER.length-1&&
+            if(encMs>120){mirror.droppedQueue++;mirror.dropEnc++; // já nasceu velho (v12)
+              if(encMs>180&&mirror.ladder<MIRROR_LADDER.length-1&&
                  Date.now()-mirror.ladderAt>800){mirror.ladder++;
                 mirror.ladderAt=Date.now()}return}
             b.arrayBuffer().then(ab=>{
               mirror.frameBytes=mirror.frameBytes?
                 Math.round(mirror.frameBytes*.7+ab.byteLength*.3):ab.byteLength;
-              if(mirror.ws&&mirror.ws.bufferedAmount>16384){
+              if(mirror.ws&&mirror.ws.bufferedAmount>8192){
                 mirror.droppedQueue++;return}
               mirror.inFlight[seq]=ts;
               mirrorSendMedia(1,new Uint8Array(ab),{seq,ts,w:W,h:H});});
@@ -2103,7 +2105,7 @@ addEventListener('keyup',e=>{
   if(nm!==mirror.mask){mirror.mask=nm;mirrorSend({t:'mirrorInput',mask:nm})}
 },true);
 setInterval(()=>{if(mirror.receiving&&mirror.role==='tv')
-  mirrorSend({t:'mirrorInput',mask:mirror.mask})},300);
+  mirrorSend({t:'mirrorInput',mask:mirror.mask})},1000); // v12: mudança vai na hora
 window.__bm5Mirror={mirror,openMirror,mirrorStart,mirrorStop,mirrorStartFrames,
   openKeyMap,mirrorEnsureTvAudio,
   get audioChunks(){return mirror.audioChunks},
