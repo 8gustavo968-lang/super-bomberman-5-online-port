@@ -154,6 +154,7 @@ body.ultra button.big{box-shadow:none!important}
       <input type="file" id="romFile" accept=".smc,.sfc,.zip" style="display:none"></label></div>
     <p class="small" id="romStatus">⚠️ Escolha a ROM primeiro pra poder jogar.</p>
     <button class="big" id="btnNative" style="display:none">🚀 JOGAR NATIVO NA TV<br><span class="small">motor direto no aparelho — liso em TV fraca, tela deitada</span></button>
+    <button class="big" id="btnCoreHome">🧩 NÚCLEO SNES: <span id="coreHomeName">Snes9x leve</span><br><span class="small" id="coreHomeSub">selecionado — leve e equilibrado, o papel do 2010 no APK • toque pra trocar</span></button>
     <button class="big" id="btnOffline">🎮 MODO OFFLINE<br><span class="small">até 4 controles no mesmo aparelho</span></button>
     <button class="big" id="btnOnline">🌐 ONLINE<br><span class="small">batalha até 5 jogadores, sala pública ou privada com código</span></button>
     <button class="big" id="btnUltraHome">🚀 ULTRA-LEVE PRA TV FRACA<br><span class="small" id="ultraHomeSub">liga/desliga — pra TV de 1 GB rodar liso</span></button>
@@ -210,6 +211,10 @@ body.ultra button.big{box-shadow:none!important}
   </div>
 
   <div id="panel">
+    <h3>🧩 Núcleo SNES</h3><div class="row" id="coreModes">
+      <button data-core="leve">Snes9x leve</button><button data-core="atual">Snes9x atual</button><button data-core="bsnes">bsnes (pesado)</button></div>
+    <p class="small" id="coreStatus">Selecionado: Snes9x leve</p>
+    <p class="small">No navegador não tem Snes9x 2010/2005/Mesen-S igual ao APK — na web só rodam esses três. O <b>leve já vem selecionado</b>, fazendo o papel do 2010 (leve e equilibrado, TV fraca). Escolhe <b>antes de jogar</b>; online, todo mundo com o <b>mesmo núcleo</b> pra sincronizar certinho.</p>
     <h3>⚡ Modo leve (desempenho)</h3><div class="row" id="perfModes">
       <button data-perf="auto">Automático</button><button data-perf="ultra">🚀 Ultra-leve</button><button data-perf="on">Leve</button><button data-perf="off">Desligado</button></div>
     <p class="small" id="perfStatus">Detectando aparelho…</p>
@@ -276,7 +281,9 @@ body.ultra button.big{box-shadow:none!important}
     try{window[name]=Wrapped}catch(e){}});
   window.__bm5AudioTap={taps,
     best(){return taps.filter(t=>t.sources>0)
-      .sort((a,b)=>(b.ac.state==='running')-(a.ac.state==='running'))[0]||taps[0]||null}};
+      .sort((a,b)=>(b.ac.state==='running')-(a.ac.state==='running'))[0]||taps[0]||null},
+    states(){return taps.map(t=>t.ac.state)},
+    resumeAll(){let n=0;taps.forEach(t=>{if(t.ac.state==='suspended'){try{t.ac.resume();n++}catch(e){}}});return n}};
 })();
 </script>
 <script>
@@ -672,11 +679,56 @@ function reapplyHeldInputs(){
    botao Sincronizar e na ressincronizacao automatica; na partida so
    trafega input (mascara pequena, na hora + sync de 100ms). */
 /* ---------- emulador ---------- */
-window.EJS_player='#game';window.EJS_core='snes';
+/* 🧩 Nucleo SNES escolhivel (pedido do Jose, igual ao APK): no navegador
+   o EmulatorJS so tem snes9x e bsnes -- nao existe snes9x2010/2005/
+   Mesen-S pra web nele, entao nada de rotulo falso. Opcoes reais:
+   - leve:  snes9x legacy (WebGL1), leve e equilibrado, TV fraca.
+            E o papel que o Snes9x 2010 faz no APK -- ja vem SELECIONADO.
+   - atual: snes9x atual (WebGL2), mais novo e preciso, pede mais forca.
+   - bsnes: o mais fiel, bem pesado (aparelho forte).
+   Escolha salva no aparelho (bm5_core). Trocar com o jogo ja aberto so
+   vale ao fechar e abrir a pagina (o emulador carrega o nucleo 1 vez).
+   Online: todo mundo com o mesmo nucleo, senao o estado nao sincroniza. */
+const CORE_OPTS={
+  leve:{ejs:'snes9x',legacy:true,label:'Snes9x leve',
+    desc:'leve e equilibrado — o papel do 2010 no APK, TV fraca'},
+  atual:{ejs:'snes9x',legacy:false,label:'Snes9x atual',
+    desc:'mais novo e preciso, pede mais força'},
+  bsnes:{ejs:'bsnes',legacy:false,label:'bsnes',
+    desc:'o mais fiel de todos, bem pesado — aparelho forte'}};
+function coreChoice(){
+  const q=new URLSearchParams(location.search).get('nucleo');
+  if(q&&CORE_OPTS[q])return q;
+  const salvo=store.get('core','leve'); // padrao: leve ja selecionado
+  return CORE_OPTS[salvo]?salvo:'leve';}
+let coreSel=coreChoice();
+window.__bm5Core=()=>coreSel;
+function paintCore(){
+  $$('#coreModes button').forEach(b=>b.classList.toggle('on',b.dataset.core===coreSel));
+  const o=CORE_OPTS[coreSel];
+  const n=$('#coreHomeName');if(n)n.textContent=o.label;
+  const sub=$('#coreHomeSub');
+  if(sub)sub.textContent='selecionado — '+o.desc+' • toque pra trocar';
+  const st=$('#coreStatus');
+  if(st)st.textContent='Selecionado: '+o.label+' — '+o.desc+
+    (booted?' • jogo já aberto: vale ao fechar e abrir a página':' • vale pra próxima partida');}
+function setCore(c,announceIt){
+  if(!CORE_OPTS[c])return;
+  coreSel=c;store.set('core',c);
+  window.EJS_core=CORE_OPTS[c].ejs;
+  window.EJS_forceLegacyCores=CORE_OPTS[c].legacy;
+  paintCore();
+  if(announceIt)toast('🧩 Núcleo: '+CORE_OPTS[c].label+
+    (booted?' — fecha e abre a página pra valer':' — selecionado'));}
+$$('#coreModes button').forEach(b=>b.onclick=()=>setCore(b.dataset.core,true));
+const _bch=$('#btnCoreHome');
+if(_bch)_bch.onclick=()=>{const ordem=['leve','atual','bsnes'];
+  setCore(ordem[(ordem.indexOf(coreSel)+1)%ordem.length],true);};
+window.EJS_player='#game';window.EJS_core=CORE_OPTS[coreSel].ejs;
 window.EJS_gameName='Super Bomberman 5';window.EJS_pathtodata='https://cdn.emulatorjs.org/stable/data/';
 window.EJS_startOnLoaded=true;window.EJS_threads=false;window.EJS_multitap=true;window.EJS_language='pt-BR';
 window.EJS_backgroundColor='#000000';window.EJS_volume=0.8;
-window.EJS_forceLegacyCores=!!(perf.ultra||perf.light);
+window.EJS_forceLegacyCores=CORE_OPTS[coreSel].legacy;paintCore();
 window.EJS_defaultOptions={'shader':'disabled','video_smooth':'false',
  'rewind_enable':'false','run_ahead_enabled':'false','audio_latency':(typeof perf!=='undefined'&&(perf.ultra||perf.light))||(typeof ultraOn!=='undefined'&&(ultraOn||liteOn))?'32':'48',
  'video_threaded':'false','snes9x_overscan':'enabled'};
@@ -686,7 +738,7 @@ window.EJS_defaultControls={
  1:{0:{value:'g'},1:{value:'f'},2:{value:'v'},3:{value:'space'},4:{value:'w'},5:{value:'s'},6:{value:'a'},7:{value:'d'},8:{value:'h'},9:{value:'t'},10:{value:'r'},11:{value:'y'}},
  2:{},3:{},4:{}};
 window.EJS_Buttons={playPause:false,restart:false,mute:false,settings:false,fullscreen:false,saveState:false,loadState:false,screenRecord:false,gamepad:false,cheat:false,volume:false,saveSavFiles:false,loadSavFiles:false,quickSave:false,quickLoad:false,screenshot:false,cacheManager:false,exitEmulation:false};
-window.EJS_onGameStart=()=>{booted=true;
+window.EJS_onGameStart=()=>{booted=true;try{paintCore()}catch(x){}
   try{const e=window.EJS_emulator;if(e&&e.toggleVirtualGamepad)e.toggleVirtualGamepad(false);
   if(effPaused&&e&&e.pause)e.pause(); // nasceu pausado se a sala ja tava pausada
   }catch(x){}toast('👆 Se a tela ficar preta, toque nela pra começar!');announce('Preparar... lutem!');scheduleProbe(3000)};
