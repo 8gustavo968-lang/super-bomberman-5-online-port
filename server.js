@@ -289,14 +289,14 @@ const server = http.createServer((req, res) => {
   if (url.pathname === '/healthz' || url.pathname === '/api/ping') {
     res.writeHead(200, {'Content-Type':'application/json',
       'Access-Control-Allow-Origin':'*','Cache-Control':'no-store'});
-    res.end(JSON.stringify({ok:true, service:'bomberman5-salas', version:'3.1', rooms:rooms.size}));
+    res.end(JSON.stringify({ok:true, service:'bomberman5-salas', version:'3.2', rooms:rooms.size}));
     return;
   }
   // Lobby: lista das salas PÚBLICAS (privadas nunca aparecem aqui).
   if (url.pathname === '/api/rooms') {
     res.writeHead(200, {'Content-Type':'application/json',
       'Access-Control-Allow-Origin':'*','Cache-Control':'no-store'});
-    res.end(JSON.stringify({ok:true, version:'3.1', rooms:publicRooms()}));
+    res.end(JSON.stringify({ok:true, version:'3.2', rooms:publicRooms()}));
     return;
   }
   if (url.pathname === '/privado' || url.pathname.startsWith('/privado/')) {
@@ -355,7 +355,7 @@ const q=new URLSearchParams(location.search).get('code');if(q){document.getEleme
 
 /* ---------- WebSocket mínimo (sem dependências) ---------- */
 // Protocolo (mesmo do site): create/join -> created/joined/badCode/roster;
-// input vai como máscara completa (mask+seq, heartbeat do cliente) e o
+// input vai como máscara completa (mask+seq, sincronização de 100ms do cliente; bit 12 = pausa) e o
 // estado do dono (autoritativo, gzip em pedaços gz/i/n) é retransmitido
 // pra sala; wantState pede o estado ao dono. Até 5 jogadores; do 6º em
 // diante, fila de espectadores que assume quando alguém sai.
@@ -539,7 +539,7 @@ function handle(me, msg){
     return;}
   if (msg.t === 'input') { // só jogador (0..4) manda input, e só do seu boneco
     if (me.player < 0 || msg.player !== me.player) return;
-    if (Number.isInteger(msg.mask) && msg.mask >= 0 && msg.mask <= 0xfff) {
+    if (Number.isInteger(msg.mask) && msg.mask >= 0 && msg.mask <= 0x1fff) { // 12 botoes + bit 12 = pausa compartilhada (sync 100ms)
       // máscara completa dos 12 botões + sequência (formato novo, APK v2)
       broadcastDroppable(me.room, {t:'input', player:msg.player, mask:msg.mask,
         seq:Number.isInteger(msg.seq) ? msg.seq : undefined}, me.id, BACKLOG_INPUT);

@@ -336,7 +336,23 @@ const ACTIONS=[['up','⬆️ Cima',4],['down','⬇️ Baixo',5],['left','⬅️ 
 const ID2ACTION={};ACTIONS.forEach(([k,,id])=>ID2ACTION[id]=k);
 let mode=null,booted=false,paused=false,muted=false;
 const net={peer:null,conn:null,conns:{},ws:null,myId:null,myPlayer:-1,members:[],code:null,isHost:false,
-  localMask:0,netMasks:[0,0,0,0,0],seq:0,lastSeq:{},awaitingState:false,syncBusy:false,stateBuf:null,rosterKey:''};
+  localMask:0,netMasks:[0,0,0,0,0],seq:0,lastSeq:{},awaitingState:false,syncBusy:false,stateBuf:null,rosterKey:'',
+  lastSentMask:-1,startDownAt:0,startReleaseTimer:null,startSeenAt:[0,0,0,0,0],startUpTimers:[null,null,null,null,null],
+  lastInputAt:[0,0,0,0,0],lastAutoSyncAt:0,hiddenAt:0};
+/* Pausa COMPARTILHADA (igual APK v45): antes o botao de pausa so pausava
+   este aparelho; os dois pausavam, um tirava e o outro continuava congelado.
+   Agora a pausa vai no bit 12 da mascara de input (trafega a cada 100ms):
+   pausou um, pausa pra sala toda; so volta quando TODOS tirarem a deles. */
+const PAUSE_BIT=1<<12,START_BIT=1<<3;
+const SYNC_MS=100; // sincronizacao automatica a cada 100ms nos dois aparelhos
+let remotePaused=false,effPaused=false;
+function applyPauseState(){
+  const eff=paused||remotePaused;
+  const b=$('#btnPause');if(b)b.textContent=eff?'▶️':'⏸️';
+  if(eff===effPaused)return;effPaused=eff;
+  const e=window.EJS_emulator;if(!e)return; // onGameStart reaplica se ainda nao bootou
+  if(eff){if(e.pause)e.pause()}
+  else if(!net.awaitingState&&e.play)e.play();}
 /* ================= desempenho: modo leve + TV =================
    Tablet fraco/TV (PowerVR e afins) sofre com filtro CSS em tela cheia,
    gradiente, transição e canvas gigante. O modo leve corta tudo isso;
@@ -578,38 +594,83 @@ function setLocal(player,id,down){
   if(localState[player][id]===down)return;localState[player][id]=down;
   if(mode==='online'){
     if(player!==net.myPlayer)return; // online: só mando o meu boneco
+    /* START e o pause do jogo (toggle na ROM). Toque curto demais podia
+       passar entre um quadro e outro no outro aparelho: la a ROM nunca
+       via o aperto e o toggle dessincronizava. Segura o START no minimo
+       180ms na mascara (e aqui tambem, pra todo mundo ver o mesmo aperto). */
+    if(id===3&&down){
+      clearTimeout(net.startReleaseTimer);net.startReleaseTimer=null;
+      net.startDownAt=Date.now();
+      applyInput(player,id,true);net.localMask|=START_BIT;sendLocalMask();return;}
+    if(id===3&&!down){
+      const falta=180-(Date.now()-net.startDownAt);
+      if(falta>0){clearTimeout(net.startReleaseTimer);
+        net.startReleaseTimer=setTimeout(()=>{net.startReleaseTimer=null;
+          if(localState[player][3])return; // apertou de novo, nao solta
+          applyInput(player,3,false);net.localMask&=~START_BIT;sendLocalMask();},falta);
+        return;}
+      applyInput(player,id,false);net.localMask&=~START_BIT;sendLocalMask();return;}
     applyInput(player,id,down);
     if(down)net.localMask|=(1<<id);else net.localMask&=~(1<<id);
     sendLocalMask();
   }else applyInput(player,id,down);
 }
-/* Online autoritativo (mesma solução do APK v2): o dono da sala manda
-   o estado completo a cada 1,5s; inputs vão como máscara completa com
-   heartbeat de 300ms. Sem isso cada núcleo roda sua partida e dessincroniza
-   (parece controle/tela trocados). */
+/* Online: inputs vao como mascara completa na hora da mudanca e a cada
+   100ms os dois aparelhos se sincronizam de novo (pedido do Jose, igual
+   APK v46): mascara + pausa + sequencia. Estado completo NAO vai a cada
+   100ms de proposito: ele e grande, chegaria velho e o convidado ficaria
+   voltando no tempo (timer/PAUSE piscando, delay enorme). Estado completo
+   so ao entrar, no botao Sincronizar e na ressincronizacao automatica
+   quando a sequencia mostra que um lado ficou pra tras (autoSyncTick). */
 function sendLocalMask(){
   if(mode!=='online'||net.myPlayer<0)return;
   if(!(net.ws&&net.ws.readyState===1)&&!net.peer)return;
-  sendNet({t:'input',player:net.myPlayer,mask:net.localMask,seq:++net.seq});}
-setInterval(()=>sendLocalMask(),1000); // v12: mudança vai na hora; heartbeat só mantém vivo
-function applyNetMask(player,mask){
+  const mask=net.localMask|(paused?PAUSE_BIT:0); // minha pausa vai junto
+  /* mascara velha enfileirada so atrasa; mas transicao de START ou de
+     PAUSA nunca e descartada, senao o toggle dessincroniza. */
+  if(net.ws&&net.ws.bufferedAmount>16384&&
+     ((mask^net.lastSentMask)&(START_BIT|PAUSE_BIT))===0)return;
+  net.lastSentMask=mask;
+  sendNet({t:'input',player:net.myPlayer,mask,seq:++net.seq});}
+setInterval(()=>autoSyncTick(),SYNC_MS); // mudanca vai na hora; a cada 100ms os dois se sincronizam
+function applyNetMask(player,mask,force){
+  const prev=net.netMasks[player];
   net.netMasks[player]=mask;
-  for(let id=0;id<=11;id++)applyInput(player,id,!!(mask&(1<<id)));}
+  /* pausa de qualquer jogador pausa aqui tambem; so volta quando
+     nenhum jogador estiver com o bit de pausa ligado. */
+  const rp=net.netMasks.some((mk,pl)=>pl!==net.myPlayer&&(mk&PAUSE_BIT));
+  if(rp!==remotePaused){remotePaused=rp;applyPauseState();}
+  for(let id=0;id<=11;id++){
+    const down=!!(mask&(1<<id)),was=!!(prev&(1<<id));
+    if(down===was)continue; // so aplica o que mudou (sync 100ms nao reaperta)
+    if(id===3&&down){clearTimeout(net.startUpTimers[player]);
+      net.startUpTimers[player]=null;net.startSeenAt[player]=Date.now();
+      applyInput(player,id,true);continue;}
+    if(id===3&&!down&&!force){
+      /* garante que a ROM daqui ve o START apertado por pelo menos
+         150ms antes de soltar, mesmo se o toque la foi curtinho. */
+      const falta=150-(Date.now()-net.startSeenAt[player]);
+      if(falta>0){clearTimeout(net.startUpTimers[player]);
+        net.startUpTimers[player]=setTimeout(()=>{net.startUpTimers[player]=null;
+          if(!(net.netMasks[player]&START_BIT))applyInput(player,3,false);},falta);
+        continue;}}
+    applyInput(player,id,down);}}
 function clearNetInputs(){
-  for(let pl=0;pl<5;pl++)applyNetMask(pl,0);
-  net.localMask=0;net.lastSeq={};
+  for(let pl=0;pl<5;pl++)applyNetMask(pl,0,true);
+  clearTimeout(net.startReleaseTimer);net.startReleaseTimer=null;
+  net.localMask=0;net.lastSeq={};net.lastInputAt=[0,0,0,0,0];
   for(let pl=0;pl<5;pl++)for(const id in localState[pl])localState[pl][id]=false;}
 function reapplyHeldInputs(){
   for(let pl=0;pl<5;pl++){
     const mask=pl===net.myPlayer?net.localMask:net.netMasks[pl];
-    for(let id=0;id<=11;id++)applyInput(pl,id,!!(mask&(1<<id)));}}
-let lastStateSent=0;
-setInterval(()=>{ // v12: estado completo é rollback no convidado; espaça no fraco
-  if(mode==='online'&&net.isHost&&booted&&net.members.length>1){
-    const now=Date.now();
-    if(now-lastStateSent>=(perf.ultra?5000:perf.light?3000:2500)){lastStateSent=now;sendState(null,true)}
-  }
-},500);
+    /* START (id 3) fora: segurada minima propria; reaplicar a mascara a
+       cada 100ms soltaria o aperto antes da ROM ver. */
+    for(let id=0;id<=11;id++){if(id===3)continue;applyInput(pl,id,!!(mask&(1<<id)));}}}
+/* SEM estado periodico: antes o dono mandava o estado completo a cada
+   2,5-5s e o convidado carregava uma partida velha (timer voltando,
+   PAUSE piscando). Agora estado so ao entrar, ao assumir jogador, no
+   botao Sincronizar e na ressincronizacao automatica; na partida so
+   trafega input (mascara pequena, na hora + sync de 100ms). */
 /* ---------- emulador ---------- */
 window.EJS_player='#game';window.EJS_core='snes';
 window.EJS_gameName='Super Bomberman 5';window.EJS_pathtodata='https://cdn.emulatorjs.org/stable/data/';
@@ -626,7 +687,9 @@ window.EJS_defaultControls={
  2:{},3:{},4:{}};
 window.EJS_Buttons={playPause:false,restart:false,mute:false,settings:false,fullscreen:false,saveState:false,loadState:false,screenRecord:false,gamepad:false,cheat:false,volume:false,saveSavFiles:false,loadSavFiles:false,quickSave:false,quickLoad:false,screenshot:false,cacheManager:false,exitEmulation:false};
 window.EJS_onGameStart=()=>{booted=true;
-  try{const e=window.EJS_emulator;if(e&&e.toggleVirtualGamepad)e.toggleVirtualGamepad(false)}catch(x){}toast('👆 Se a tela ficar preta, toque nela pra começar!');announce('Preparar... lutem!');scheduleProbe(3000)};
+  try{const e=window.EJS_emulator;if(e&&e.toggleVirtualGamepad)e.toggleVirtualGamepad(false);
+  if(effPaused&&e&&e.pause)e.pause(); // nasceu pausado se a sala ja tava pausada
+  }catch(x){}toast('👆 Se a tela ficar preta, toque nela pra começar!');announce('Preparar... lutem!');scheduleProbe(3000)};
 let romUrl=null,romName='';
 function requireRom(){if(romUrl)return true;
   toast(PRIV?'⏳ A ROM da página privada ainda tá carregando…':'📂 Escolha sua ROM primeiro!');
@@ -924,8 +987,14 @@ function hostData(conn,m){
     sendNet({t:'entered',name:member.name});
   }
   else if(m.t==='input'){
-    if(typeof m.mask==='number')applyNetMask(m.player,m.mask);
-    else applyInput(m.player,m.id,m.down);
+    if(typeof m.mask==='number'&&m.player>=0&&m.player<5){
+      if(m.seq!==undefined&&net.lastSeq[m.player]!==undefined&&m.seq<=net.lastSeq[m.player])return;
+      const gap=(m.seq!==undefined&&net.lastSeq[m.player]!==undefined)
+        ?m.seq-net.lastSeq[m.player]-1:0; // quantas sincronizacoes de 100ms se perderam
+      net.lastSeq[m.player]=m.seq;net.lastInputAt[m.player]=Date.now();
+      applyNetMask(m.player,m.mask);
+      if(gap>=10)noteSyncGap(m.player); // ficou >=1s pra tras: ressincroniza sozinho
+    }else if(m.id!==undefined)applyInput(m.player,m.id,m.down);
     Object.entries(net.conns).forEach(([id,c])=>{if(id!==conn.peer)try{c.send(m)}catch(e){}})}
   else if(m.t==='announce'){announce(m.phrase,true);
     Object.entries(net.conns).forEach(([id,c])=>{if(id!==conn.peer)try{c.send(m)}catch(e){}})}
@@ -997,7 +1066,11 @@ function netMsg(m){
   else if(m.t==='input'){
     if(typeof m.mask==='number'&&m.player>=0&&m.player<5&&m.player!==net.myPlayer){
       if(m.seq!==undefined&&net.lastSeq[m.player]!==undefined&&m.seq<=net.lastSeq[m.player])return;
-      net.lastSeq[m.player]=m.seq;applyNetMask(m.player,m.mask);
+      const gap=(m.seq!==undefined&&net.lastSeq[m.player]!==undefined)
+        ?m.seq-net.lastSeq[m.player]-1:0; // quantas sincronizacoes de 100ms se perderam
+      net.lastSeq[m.player]=m.seq;net.lastInputAt[m.player]=Date.now();
+      applyNetMask(m.player,m.mask);
+      if(gap>=10)noteSyncGap(m.player); // ficou >=1s pra tras: ressincroniza sozinho
     }else if(m.id!==undefined&&m.player!==net.myPlayer)applyInput(m.player,m.id,m.down);}
   else if(m.t==='state'){
     if(m.n===undefined){loadStatePayload(m.gz,m.data)} // formato antigo, 1 mensagem
@@ -1032,7 +1105,7 @@ async function loadStatePayload(gz,b64){
   }catch(e){}
   if(ok){reapplyHeldInputs();
     if(net.awaitingState){net.awaitingState=false;
-      const e=window.EJS_emulator;if(e&&e.play&&!paused)e.play();
+      const e=window.EJS_emulator;if(e&&e.play&&!paused&&!remotePaused)e.play(); // nao despausa por cima da pausa dos outros
       toast('🔄 Sincronizado com a sala — mesma partida pra todo mundo!')}}
   return ok}
 async function statePayload(){
@@ -1048,6 +1121,7 @@ async function statePayload(){
 async function sendState(to,quiet){
   if(net.syncBusy)return;
   if(!(net.ws&&net.ws.readyState===1)&&!net.peer)return;
+  if(quiet&&net.ws&&net.ws.bufferedAmount>262144)return; /* nao enfileira estado velho */
   net.syncBusy=true;
   try{const payload=await statePayload();
     if(!payload){if(!quiet)toast('Jogo ainda carregando…');return}
@@ -1057,11 +1131,51 @@ async function sendState(to,quiet){
       if(net.ws){if(to)msg.to=to;sendNet(msg)}
       else if(to&&net.conns[to]){try{net.conns[to].send(msg)}catch(e){}}
       else sendNet(msg);
+      if(i%4===3)await new Promise(r=>setTimeout(r,0)); /* nao trava input atras do estado */
     }
     if(!quiet)toast('🔄 Estado enviado pra sala ('+Math.round(payload.data.length/1024)+' KB)');
   }finally{net.syncBusy=false}}
 $('#btnSync').onclick=()=>{if(net.isHost)sendState();
   else{sendNet({t:'wantState'});toast('🔄 Pedindo sincronização pro dono da sala…')}};
+/* SINCRONIZACAO AUTOMATICA A CADA 100ms, OS DOIS APARELHOS (igual APK v46).
+   A cada 100ms cada lado manda sua mascara completa (botoes + pausa +
+   sequencia) e reaplica os botoes segurados de todo mundo, entao nenhum
+   botao fica preso nem solto e a pausa continua igual nos dois.
+   A sequencia e o relogio: se um lado sumiu por >=1s (segundo plano, rede
+   falhou) e voltou, ou o dono ficou mudo por >2s, a partida ressincroniza
+   sozinha com o estado do dono — uma vez, com trava de 5s, sem o estado
+   periodico que fazia rollback. Vale no servidor (Render) e no PeerJS. */
+function requestAutoSync(player,now){
+  const t=now||Date.now();
+  if(t-net.lastAutoSyncAt<5000)return false; // nao enfileira ressincronizacao
+  if(mode!=='online'||net.myPlayer<0)return false;
+  if(!(net.ws&&net.ws.readyState===1)&&!net.peer)return false;
+  net.lastAutoSyncAt=t;
+  if(net.isHost){const mem=net.members.find(m=>m.player===player);
+    if(mem)sendState(mem.id,true); // dono manda o estado pra quem voltou
+  }else sendNet({t:'wantState'}); // convidado pede pro dono
+  return true}
+function noteSyncGap(player,now){ // voltou depois de >=1s sem sincronizar
+  if(!booted)return false;
+  return requestAutoSync(player,now)}
+function autoSyncTick(now){
+  sendLocalMask(); // minha mascara + pausa pros outros, a cada 100ms
+  if(mode!=='online'||!booted||net.myPlayer<0)return;
+  if(!(net.ws&&net.ws.readyState===1)&&!net.peer)return;
+  reapplyHeldInputs(); // botao segurado continua segurado aqui tambem
+  const t=now||Date.now();
+  if(net.isHost)return; // dono espera o outro voltar (gap) pra mandar o estado
+  for(const mem of net.members){ // convidado: dono (jogador 1) mudo >2s = pede estado sozinho
+    const pl=mem.player;
+    if(pl!==0||pl===net.myPlayer)continue;
+    if(net.lastInputAt[pl]&&t-net.lastInputAt[pl]>2000){requestAutoSync(pl,t);break;}}}
+document.addEventListener('visibilitychange',()=>{
+  if(document.hidden){net.hiddenAt=Date.now();return}
+  /* voltou do segundo plano depois de >2s: minha partida ficou pra tras,
+     pede o estado do dono sozinho (dono nao precisa: ele e a referencia) */
+  if(net.hiddenAt&&Date.now()-net.hiddenAt>2000&&booted&&!net.isHost)
+    requestAutoSync(net.myPlayer);
+  net.hiddenAt=0;});
 /* ---------- bate-papo da sala (protocolo único com o APK: {t:'chat',text}) ----------
    Servidor devolve pra sala toda com nome/papel de quem mandou; fila também
    conversa. Últimas 30, painel pequeno, frases rápidas pra TV/controle. */
@@ -1373,8 +1487,13 @@ maybeTouch();window.__touchReady=true;
 $('#btnSettings').onclick=()=>{const p=$('#panel');
   p.style.display=p.style.display==='block'?'none':'block';
   if(p.style.display==='block'&&perf.isTV)focusEl(p.querySelector('button'))};
-$('#btnPause').onclick=()=>{const e=window.EJS_emulator;if(!e)return;paused=!paused;
-  paused?e.pause&&e.pause():e.play&&e.play();$('#btnPause').textContent=paused?'▶️':'⏸️'};
+$('#btnPause').onclick=()=>{const e=window.EJS_emulator;if(!e)return;
+  /* se quem pausou foi outro jogador, meu toque nao liga MINHA pausa por
+     cima (senao quando ele tirasse, eu continuaria pausado sozinho). */
+  if(mode==='online'&&remotePaused&&!paused){
+    toast('⏸️ Outro jogador pausou — só volta quando ele tirar a pausa dele');return;}
+  paused=!paused;applyPauseState();sendLocalMask(); // avisa a sala na hora
+  if(mode==='online')toast(paused?'⏸️ Pausado pra sala toda':'▶️ Voltou pra sala toda');};
 $('#btnSound').onclick=()=>{muted=!muted;const e=window.EJS_emulator;
   if(e&&e.setVolume)e.setVolume(muted?0:0.8);$('#btnSound').textContent=muted?'🔇':'🔊'};
 $('#btnSave').onclick=()=>{const d=stateToB64();if(d){store.set('save',d);toast('💾 Estado salvo!')}};
